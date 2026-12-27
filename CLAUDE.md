@@ -117,6 +117,7 @@ Each step delivers all of these, not only code. The table in [docs/progress.md](
 ## Git
 
 - Branch from `main`; never commit to `main` directly. GitHub refuses a direct or forced push to it, for everybody (since 2026-12-27).
+- GitHub merges a pull request only when the CI jobs `docs`, `go` and `web` are green. The rule knows them by name: whoever renames, adds or removes a job changes the rule on `main` too, or every pull request waits forever.
 - This repository is public: no email address, password, token or name of a real cluster in a commit. Commit with the hidden address of GitHub (`…@users.noreply.github.com`). Never push a branch of the earlier, private repository here: its commits have email addresses.
 - Commit messages end with the co-author line for the assistant that helped.
 - CI (`.github/workflows/ci.yml`) runs the build, vet, gofmt, unit tests with a real SQL Server, the web app's lint, tests, build and image, and the doc checks. The e2e suite stays local: it needs the 17-container mesh and about 50 minutes for the SQL Server and server suites.
