@@ -78,6 +78,7 @@ The tool is built for one QA group on one computer. That keeps it simple, and ea
 - **Today:** environments, limits and allowed addresses are in `chaosctl.yaml`, and a change needs a restart. An administrator can change the traffic limit ([design §15.6](design.md#156-limits-and-safety)) and make the safety rules stricter ([§7.3](design.md#73-safety-rules-in-the-app)) in the app, without a restart. The server and each agent read their own copy. With several clusters, the same file goes into each installation ([how](../deploy/README.md#one-more-cluster)).
 - **Look again when:** settings change often, or two copies differ and cause confusion.
 - **Probably:** the outer limits and the list of services follow the same way. Addresses and clusters stay in the file, because whoever changes them can aim a fault at another server. The agent keeps its own copy, so that a mistake on the server can't widen anything.
+- **Designed:** services with their URL, added in the app ([design §22.1](design.md#221-services-added-in-the-app)). It waits for a decision.
 - **What it costs:** a page, a history of changes, and rules for who may change what.
 
 ## Organisation and safety
