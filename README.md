@@ -21,7 +21,7 @@ This practice is called *chaos engineering*. You don't need to know it, or any o
 | See how it works inside | [How an experiment works](#how-an-experiment-works) · [Architecture](#architecture) |
 | Know the technologies | [Tools and stack](#tools-and-stack) |
 | Run it on your computer | [Set it up on your computer](#set-it-up-on-your-computer) |
-| Look something up | [Command line reference](#command-line-reference) · [Tests](#tests) · [Documentation](#documentation) · [Layout](#layout) · [Words used here](#words-used-here) |
+| Look something up | [Command line reference](#command-line-reference) · [Tests](#tests) · [Documentation](#documentation) · [Layout](#layout) · [Words used here](#words-used-here) · [Licence](#licence) |
 
 ## Why this tool
 
@@ -745,3 +745,9 @@ docs/                              # see Documentation
 | **Watchdog** | The safety net: removes a fault when no agent is left to undo it |
 | **Latency** | How long an answer takes |
 | **p99** | The slowest 1 % of requests take at least this long |
+
+## Licence
+
+[MIT](LICENSE): anyone may use, change and share this code, also in a product, as long as the copyright notice stays with it. It comes without any warranty.
+
+This covers the code in this repository. The tools it works with, such as SQL Server, k6, Toxiproxy and Chaos Mesh, are separate programs with licences of their own.
