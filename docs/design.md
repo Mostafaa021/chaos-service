@@ -539,7 +539,7 @@ An administrator can make an environment stricter in the app, for example for a 
 | Faults | Switch off faults that the file allows | Add one |
 | Opening hours | Set them, if the file has none | Change hours that the file sets |
 
-Addresses, clusters, allowed proxies and tokens stay in the file. Whoever could add an address in the app could aim a fault at any server.
+Addresses, clusters, allowed proxies and tokens stay in the file. Whoever could add an address in the app could aim a fault at any server. (A way to do it safely is designed, not built: [§22.1](#221-services-added-in-the-app).)
 
 ```mermaid
 flowchart LR
@@ -1101,7 +1101,7 @@ cluster       [ 125  ]  Save            1000         sara, 24 Dec, was 100
 - A waiting run is checked again when it starts, so a lowered limit counts for it. A run that has started keeps its rate; "Stop everything" ends it.
 - The agent checks the hard limit in its own file, so not even the server can go past it.
 - `chaosctl run` without the server uses `startLimit`.
-- The addresses stay in the settings file: whoever could add one in the app could aim the traffic at any server.
+- The addresses stay in the settings file: whoever could add one in the app could aim the traffic at any server. (A way to do it safely is designed, not built: [§22.1](#221-services-added-in-the-app).)
 - For real servers, give the environment its own numbers. Raise the limit in steps, and only with the agreement of whoever runs those servers.
 - **No `load` in an environment means no extra traffic there.** The server and the agent both check the name and the limit; the app only offers what is allowed.
 - The app gets the names and the limit, never the addresses.
@@ -1744,7 +1744,7 @@ Decisions:
 
 ## 22. Configuration layers
 
-> **Built so far:** one `chaosctl.yaml` with the global guardrails and the environments, and the experiment itself. The opt-in is a label on the target, or the environment's proxy list. A service can have an owner, set in the app ([§7.1](#71-teams-and-approvals)). An environment can have time windows ([§7.2](#72-time-windows)). An administrator can make an environment stricter in the app ([§7.3](#73-safety-rules-in-the-app)); addresses and clusters stay in the file. A team can have a Teams channel of its own ([§21.1](#211-messages-in-microsoft-teams)). Thresholds per team, and a stored effective config, are **not built**. The server and each agent read their own copy of the file, and both must allow a run.
+> **Built so far:** one `chaosctl.yaml` with the global guardrails and the environments, and the experiment itself. The opt-in is a label on the target, or the environment's proxy list. A service can have an owner, set in the app ([§7.1](#71-teams-and-approvals)). An environment can have time windows ([§7.2](#72-time-windows)). An administrator can make an environment stricter in the app ([§7.3](#73-safety-rules-in-the-app)); addresses and clusters stay in the file; adding services there is designed ([§22.1](#221-services-added-in-the-app)). A team can have a Teams channel of its own ([§21.1](#211-messages-in-microsoft-teams)). Thresholds per team, and a stored effective config, are **not built**. The server and each agent read their own copy of the file, and both must allow a run.
 
 ```mermaid
 flowchart TB
@@ -1762,6 +1762,216 @@ flowchart TB
 
 - Lower layers may only be **stricter** (e.g. experiment can't set duration above env max).
 - Effective config is computed and **stored on the run** (what was actually applied, for audit).
+
+### 22.1 Services added in the app
+
+> **Designed on 2026-12-24, not built.** It waits for a decision: [progress](progress.md#waiting-for-your-decision).
+
+**Why.** With real services instead of the 10 demo services, every new service means that somebody edits the settings file and restarts the server and the agents. Testers can already aim at any pods with **Other pods, by namespace and labels**, but they must know the labels, and extra traffic to an address that isn't in the file isn't possible at all.
+
+**Goal.** An administrator adds a service on a page: its pods, its name in Prometheus, and its URL. Testers then pick it by name. No file, no restart.
+
+**What must not happen.** A typing mistake or a stolen administrator account reaches a system that its owner didn't agree to, or that whoever runs the cluster didn't allow.
+
+```
+Services                                    Environment [ test ▾ ]   [ Add a service ]
+
+Name       Pods                    Extra traffic              From            Changed
+orders     shop · app=orders       http://orders.shop:8080/   the app         sara, 24 Dec   Edit  Remove
+payments   shop · app=payments     -                          settings file
+
+Add a service
+  Namespace           [ shop ▾ ]
+  Found there         (•) orders     3 copies, all healthy
+                      ( ) invoices   1 copy, so it can't be killed
+  Name                [ orders ]
+  Labels              [ app ] = [ orders ]
+  Name in Prometheus  [ orders ]
+  URL for traffic     [ http://orders.shop:8080/ ]     optional
+                                                                   [ Check ]  [ Save ]
+  ✅ The owner opted in: namespace shop
+  ✅ 3 pods, all healthy, and something replaces a killed one
+  ✅ Error rate: 0.002     ✅ Requests per second: 14
+  ❌ The URL answers with 404: is the path right?
+```
+
+#### Who decides what
+
+Being on the list is no permission, today and with this page. It only gives a name to some pods.
+
+```mermaid
+flowchart TB
+  D["DevOps, in the Helm values<br/>namespaces that the agent may touch<br/>other hosts that may get traffic<br/>address of Prometheus · hard limit"]
+  O["Owner of the service<br/>opt-in label on the namespace"]
+  A["Administrator, in the app: NEW<br/>name · labels · name in Prometheus · URL"]
+  T["Tester, in the app<br/>picks the service by name"]
+  R{"The agent checks<br/>each run itself"}
+  D --> R
+  O --> R
+  A --> T --> R
+  R -->|"all of them agree"| G["The run starts"]
+  R -->|"one doesn't"| N["Rejected, with the reason"]
+  classDef planned stroke-dasharray:5 5
+  class A planned
+```
+
+| Part of a service | Rule | Checked by |
+|---|---|---|
+| Name | Letters, digits, `_`, `.` and `-`, as today. Not a name that the settings file has: there the file decides | Server |
+| Namespace and labels | At least one label. Kubernetes gives the agent rights only in `agent.namespaces`, and the namespace needs the opt-in, as today | Agent, Kubernetes |
+| Name in Prometheus | The same characters as a name, so that it can't change a query. It replaces `$service` in the ready-made checks. Empty: the service isn't offered there | Server |
+| URL | `http` or `https`, no user name, no redirects, and one of these two hosts:<br/>**1.** a service in a namespace **that opted in**: `NAME.NAMESPACE`, also with `.svc` or the full name;<br/>**2.** a host, with its port, that the settings file lists under the new setting `load.hosts` | Server: the form of it. Agent: everything, for each run, with its own file |
+
+**The agent always looks up the full name.** It turns `orders.shop` into `orders.shop.svc.cluster.local.`, with the dot at the end. With the short name, a service that doesn't exist would be looked up on the internet, where `.shop` is a real ending, and somebody else's website would get the traffic. The request itself names the host without that last dot, because some gateways refuse it. This is the first thing to try out in step 1.
+
+`load.hosts` is for an address outside of those namespaces, for example the common gateway:
+
+```yaml
+load:
+  startLimit: 50
+  hardLimit: 200
+  hosts: ["gateway.edge.svc.cluster.local:8080"]   # new, optional
+                                                   # `targets` is mandatory today, and becomes optional
+```
+
+An environment without `load` still allows no extra traffic at all.
+
+#### How a run uses it
+
+```mermaid
+sequenceDiagram
+  actor A as Administrator
+  participant S as Chaos server
+  participant DB as SQL Server
+  participant G as Agent
+  actor T as Tester
+  A->>S: save the service "orders"
+  S->>S: check name, labels and the form of the URL
+  S->>DB: next version of it, and a line in the audit log
+  T->>S: start an experiment on "orders"
+  S->>DB: settings file + rules + services = what counts now
+  S-->>T: waiting for its turn
+  G->>S: any work for me?
+  S-->>G: this run, and the services of the app
+  G->>G: add them to its own file, where a name exists in both the file counts
+  G->>G: opted in? host allowed? below the hard limit?
+  G->>S: Rejected with the reason, or the run begins
+```
+
+The labels are part of the experiment already, so a pod fault needs nothing new. The agent needs the list for three things: the URL, the other side of a cut connection (`otherService`), and the namespaces to search when a lost run is cleaned up.
+
+#### Finding and checking a service
+
+The server never touches a cluster, and nobody can call an agent. So the page asks a question, and an agent of that environment answers it. It asks for questions every 2 seconds, as it does for runs.
+
+```mermaid
+sequenceDiagram
+  actor A as Administrator
+  participant S as Chaos server
+  participant G as Agent
+  participant K as Kubernetes API
+  participant P as Prometheus
+  A->>S: what runs in "shop"?
+  G->>S: any question for me?
+  S-->>G: list "shop"
+  G->>K: pods, and the workload behind each one
+  G->>S: name, labels, copies, ports
+  S-->>A: a list to choose from
+  A->>S: check "orders"
+  S-->>G: check "orders"
+  G->>K: opted in? pods? how many healthy?
+  G->>P: every ready-made check, once
+  G->>G: if the host is allowed: one GET to the URL
+  G->>S: one answer for each line
+  S-->>A: ✅ or ❌, and what to do
+```
+
+- **No new rights in the cluster.** Listing pods and reading the workload behind them is what the pod kill does today. The agent can't read Kubernetes `Service` objects, so the page fills in a URL from the name and port of the workload, and the administrator corrects it if needed.
+- **No list of all namespaces** for the same reason. The chart tells the agent the names in `agent.namespaces`, and the page offers those. Without the chart, the administrator types it. The agent sends them only to a server that asks for them, as with `cluster`: an older server refuses a field that it doesn't know.
+- **Nothing is broken**, so a question needs no turn in the waiting line, no lock and no opening hours. The only thing that a service notices is one request to its URL.
+- **No answer within 30 seconds:** the page says that no agent answered, and saving still works.
+- **A failed check doesn't prevent saving.** The service may be deployed tomorrow. A run checks everything again.
+
+#### Two steps
+
+| Step | What it brings | Without the next step |
+|---|---|---|
+| **1. The page** | Add, change and remove services by typing the values; testers pick them; the rules for the URL | Useful by itself. Whether the values are right shows in a dry run |
+| **2. Find and check** | The list of what runs in a namespace, and the button **Check** | |
+
+#### What changes in the code
+
+| Part | Change |
+|---|---|
+| `internal/storage` | Three calls in `ControlStore`: read all, save with a version, remove. Conformance tests for every provider. In step 2 also questions: ask, take, answer |
+| SQL Server | One new migration with the table `services`: environment, name, version, namespace, labels, name in Prometheus, URL, who and when. In step 2 another one with `lookups`, whose rows are removed after a day |
+| `internal/safety` | `InForce` adds the services to the config, next to the rules. Starting a run, schedules and `chaosctl run` on the same database use it already. The check of the host |
+| `internal/control` | These read the settings file directly today and must use `InForce` too: the check when an experiment is saved (`CheckDocument`, `Plugins`), who must approve (`Approvers`), and the list of services on the page **Teams** (`Services`, `SetOwner`) |
+| `internal/agentproto`, `internal/agent` | An assignment carries the services, also for undoing a lost run. In step 2: take a question, answer it |
+| `internal/api` | `GET /api/services`, `PUT` and `DELETE /api/environments/{name}/services/{service}`, all for administrators. The lists for the form (`environments`, `checkTemplates`) include the services of the app. Everybody else gets the names as today, never a URL |
+| `internal/cli` | `chaosctl cleanup` uses the services of the database too |
+| Web app | The page **Services** next to **Traffic limits**. The form of an experiment needs no change: the services are in the lists it has |
+| `internal/plugins/load/k6` | Look up one name and send another as the host of the request |
+| Helm chart | `load.hosts` in the example, and the namespaces and the domain of the cluster as variables of the agent. No new right |
+| Documents | When it is built: request flows, scenarios, the tester guide, the DevOps guide, and the sentences in [§7.3](#73-safety-rules-in-the-app) and [§15.6](#156-limits-and-safety) that say that addresses stay in the file |
+
+**Update the server first, then the agents**, as always. An agent of an older version ignores the list. Pod faults still work there; traffic to a new service is refused, because the agent doesn't know the name.
+
+#### Special cases
+
+| Case | What happens |
+|---|---|
+| Two administrators change the same service | The second one is asked to reload, as with the traffic limits |
+| The settings file gets a name that the app has too | The file counts. The page shows the entry of the app as "not used" |
+| Its name is wrong | It can't be changed, because owners and saved experiments refer to it. Remove the service and add it again |
+| Its labels are changed | Saved experiments keep their own labels, because a version of an experiment never changes. The page says so before saving, and the audit log has the old labels |
+| Its labels also match pods of another service | Saved, with a warning that names the other one. Owners of both must approve, as today |
+| It is removed, and experiments use it | Pod faults still work as "other pods"; if services of this environment have owners, an administrator must approve, as today for unknown pods. Extra traffic to it is refused at the start, and a schedule says why it started nothing |
+| It is removed during a run | The run goes on and undoes its fault: its record knows the namespace |
+| It has an owner ([§7.1](#71-teams-and-approvals)) and is removed, then added again | The team is still its owner. So nobody gets around an approval this way |
+| The namespace didn't opt in | It can be saved. Every run is refused, as today |
+| The agent has no rights there | **Check** says "forbidden", and which Helm value is missing |
+| The agent runs outside of the cluster, as on one computer | It can't reach `NAME.NAMESPACE`. The address that works from there must be in `load.hosts`, for example `localhost:8080`. **Check** shows it |
+| A network rule of the service blocks the agent | **Check** says that the URL doesn't answer. The owner allows the pods of the agent |
+| The URL points to the chaos service itself, to `kube-system` or to an IP address | Refused: those namespaces have no opt-in, and an address must be listed in `load.hosts` |
+| A `Service` of the type `ExternalName` points out of the cluster | Allowed: only somebody with rights in the opted-in namespace can create one |
+| An environment with Docker, without a cluster | The page shows the services of the file and changes nothing. Containers and Toxiproxy stay in the file |
+
+#### Decisions
+
+| Decision | Why | Not chosen |
+|---|---|---|
+| Only administrators add services | A URL aims traffic at a system. Testers only pick | Everybody with the role `engineer` |
+| The agent checks the host with its own file and the opt-in | A mistake on the server, or a stolen account, can't widen anything. The same rule as for the hard limit | The server alone decides |
+| The owner's opt-in also counts for traffic | One yes of the owner for everything. No second list to maintain | A list of all allowed addresses in the file |
+| The file and the app together | What exists goes on working, and DevOps can still set services that nobody changes in the app | Move everything into the database |
+| Queries of the ready-made checks stay in the file | They depend on how your services name their numbers, and are written once by somebody who knows Prometheus. Testers have **Own query** | An editor for queries |
+
+#### Ways to build it
+
+| | How | Good | Bad |
+|---|---|---|---|
+| **A** | Leave it in the file | Nothing to build | A restart and somebody from DevOps for every service |
+| **B** | A page where everything is typed (step 1) | Small. No restart | Labels and URL must be known, mistakes show late |
+| **C, suggested** | B, then find and check in the cluster (steps 1 and 2) | Hard to get wrong | Questions to the agent are a new path |
+| **D** | No list at all: offer everything in opted-in namespaces | Nothing to maintain | No URL and no name in Prometheus, and owners need names that don't change by themselves |
+
+**Not included:** the address of Prometheus, clusters, namespaces of the agent, tokens, and the hard limit. They stay with DevOps. Also not included: a URL that needs a sign-in ([scaling decision 2](scaling-decisions.md#2-own-traffic-scripts)).
+
+#### Questions to decide
+
+| # | Question | Suggested | The other way |
+|---|---|---|---|
+| 1 | Does the opt-in of a namespace also allow extra traffic to its services? | **Yes**, in an environment whose file has `load`. Tell the owners: until now their yes only meant faults | Only the hosts in the file. Safer, but DevOps edits the file for every new URL |
+| 2 | Who may add services? | **Administrators** | Also engineers. Then every tester can aim traffic at a new URL |
+| 3 | One step or both? | **Step 1 first.** Step 2 when the first real cluster is connected: only there it shows how your services are labelled | Both at once |
+
+#### How it will be proven
+
+- **Unit tests:** every row of the special cases; hosts that must be refused, such as `orders.shop.evil.com`, `10.0.0.1`, a user name in the URL, and a namespace without the opt-in; file and app with the same name; an old agent with a new server.
+- **Conformance tests** for the new calls, also with the login that may only read and write rows.
+- **End to end, in the cluster:** a service that isn't in the file is added in the browser; a tester picks it, kills a pod and sends traffic to its URL; the same without the opt-in is refused; the agent is killed during such a run, and the other one undoes the fault.
+- **By hand:** the tester guide and the DevOps guide, followed step by step.
 
 ## 23. Several clusters
 

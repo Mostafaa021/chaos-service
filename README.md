@@ -103,6 +103,8 @@ flowchart LR
 | **4 · Settings, schedules, clusters** ✅ | Find old results · a log of who did what · both as a file for Excel · make the safety rules of an environment stricter in the app · experiments that start by themselves, at a time or by surprise · one app for [several clusters](deploy/README.md#one-more-cluster) | Trying it with your real clusters |
 | **5 · Jenkins automation** ✅ | A pipeline starts a saved experiment after each deploy and stops the release if a weakness is found · accounts for pipelines with a token that can do nothing else · a [stage to copy](examples/jenkins/Jenkinsfile), proven in a real Jenkins that [you can start on your computer](#start-an-experiment-from-a-pipeline) | Adding the stage to your real pipelines |
 
+**Designed, not built:** a page where an administrator adds real services in the app instead of in the settings file ([design](docs/design.md#221-services-added-in-the-app)).
+
 Today everything runs **on one computer**, on purpose: it should work well there first. The live checklist is [progress.md](docs/progress.md), and choices to revisit when the tool grows are in [scaling-decisions.md](docs/scaling-decisions.md). What we still need to find out is in [open questions](docs/design.md#31-open-questions).
 
 ## How an experiment works
