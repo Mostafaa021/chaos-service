@@ -1,0 +1,53 @@
+{{- if not .Values.agent.serverUrl }}
+{{- $name := printf "%s-web" (include "chaos.name" .) }}
+{{- $part := dict "root" . "part" "web" }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels: {{- include "chaos.labels" $part | nindent 4 }}
+spec:
+  replicas: {{ .Values.web.replicas }}
+  strategy:
+    rollingUpdate: { maxUnavailable: 0, maxSurge: 1 }
+  selector:
+    matchLabels: {{- include "chaos.selector" $part | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "chaos.labels" $part | nindent 8 }}
+    spec:
+      {{- include "chaos.pod" . | nindent 6 }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      containers:
+        - name: web
+          image: "{{ .Values.images.web }}:{{ include "chaos.tag" . }}"
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          {{- include "chaos.container" . | nindent 10 }}
+          {{- include "chaos.lastRequests" . | nindent 10 }}
+          env:   # the full name: nginx knows no search domains
+            - { name: CHAOS_API_URL, value: "http://{{ include "chaos.name" . }}-server.{{ .Release.Namespace }}.svc.{{ .Values.clusterDomain }}:8080" }
+          ports: [{ name: http, containerPort: 8080 }]
+          readinessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 10
+          resources: {{- toYaml .Values.web.resources | nindent 12 }}
+          volumeMounts:   # nginx writes its settings when it starts
+            - { name: tmp, mountPath: /tmp }
+            - { name: conf, mountPath: /etc/nginx/conf.d }
+      volumes:
+        - { name: tmp, emptyDir: {} }
+        - { name: conf, emptyDir: {} }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels: {{- include "chaos.labels" $part | nindent 4 }}
+spec:
+  selector: {{- include "chaos.selector" $part | nindent 4 }}
+  ports: [{ name: http, port: 80, targetPort: http }]
+{{- end }}

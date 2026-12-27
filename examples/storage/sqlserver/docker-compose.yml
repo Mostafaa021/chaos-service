@@ -1,0 +1,42 @@
+# Local SQL Server for chaosctl's storage (design §33). For a laptop or CI only:
+# in a real environment point chaosctl at your own SQL Server instead.
+#
+#   cp .env.example .env            # then set MSSQL_SA_PASSWORD
+#   docker compose up -d --wait
+#   export CHAOSCTL_SQLSERVER_DSN="sqlserver://sa:$MSSQL_SA_PASSWORD@localhost:14333?database=chaos&encrypt=true&TrustServerCertificate=true"
+#
+# Port 14333, not 1433, so it never clashes with a SQL Server already on the machine
+# (set CHAOS_SQLSERVER_PORT in .env if 14333 is taken too).
+services:
+  sqlserver:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    environment:
+      # The image refuses to start without accepting the SQL Server EULA
+      # (Developer edition: free for development and test, not production).
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: Developer
+      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:?set MSSQL_SA_PASSWORD in .env}
+    ports: ["${CHAOS_SQLSERVER_PORT:-14333}:1433"]
+    volumes: ["chaos-sqlserver:/var/opt/mssql"]
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -Q \"SELECT 1\" -b -o /dev/null"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 20s
+
+  # Creates the database once SQL Server is up. chaosctl creates its own schema
+  # and tables on first use; the database itself must exist.
+  init:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    depends_on:
+      sqlserver: { condition: service_healthy }
+    environment:
+      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:?set MSSQL_SA_PASSWORD in .env}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - /opt/mssql-tools18/bin/sqlcmd -C -S sqlserver -U sa -P "$$MSSQL_SA_PASSWORD" -b -Q "IF DB_ID('chaos') IS NULL CREATE DATABASE chaos"
+    restart: "no"
+
+volumes:
+  chaos-sqlserver:

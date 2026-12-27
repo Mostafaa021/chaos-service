@@ -1,0 +1,69 @@
+# Prometheus for everything in the local cluster: the small demo (demo.yaml) and
+# the 10 services (mesh/). Its namespace is NOT opted in, so no fault can blind
+# the health checks. Published on localhost:19090 (kind-config.yaml).
+apiVersion: v1
+kind: Namespace
+metadata: { name: mesh-edge }
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: prometheus, namespace: mesh-edge }
+---
+# It finds the pods by asking the cluster, so a new copy is measured at once.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: { name: demo-prometheus }
+rules:
+  - { apiGroups: [""], resources: [pods], verbs: [get, list, watch] }
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: { name: demo-prometheus }
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: demo-prometheus }
+subjects: [{ kind: ServiceAccount, name: prometheus, namespace: mesh-edge }]
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: { name: prometheus, namespace: mesh-edge }
+data:
+  prometheus.yml: |
+    global: { scrape_interval: 2s, evaluation_interval: 2s }
+    scrape_configs:
+      - job_name: demo
+        kubernetes_sd_configs:
+          - role: pod
+            namespaces: { names: [payments, mesh, mesh-edge] }
+        relabel_configs:
+          # Every service listens on 8080; the load generators and Prometheus don't.
+          - { source_labels: [__meta_kubernetes_pod_container_port_number], regex: "8080", action: keep }
+          - { source_labels: [__meta_kubernetes_pod_phase], regex: Running, action: keep }
+          - { source_labels: [__meta_kubernetes_pod_name], target_label: pod }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: prometheus, namespace: mesh-edge }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: prometheus } }
+  template:
+    metadata: { labels: { app: prometheus } }
+    spec:
+      serviceAccountName: prometheus
+      containers:
+        - name: prometheus
+          image: prom/prometheus:v3.5.0
+          args: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.retention.time=2h"]
+          ports: [{ containerPort: 9090 }]
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { memory: 512Mi }
+          volumeMounts: [{ name: cfg, mountPath: /etc/prometheus }]
+      volumes: [{ name: cfg, configMap: { name: prometheus } }]
+---
+apiVersion: v1
+kind: Service
+metadata: { name: prometheus, namespace: mesh-edge }
+spec:
+  type: NodePort
+  selector: { app: prometheus }
+  ports: [{ port: 9090, nodePort: 30090 }]

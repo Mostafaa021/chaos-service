@@ -1,0 +1,72 @@
+# Config shared by `chaosctl serve` and `chaosctl agent` in this folder's
+# docker-compose.yml. Only the demo mesh is here: nothing else can be targeted.
+environments:
+  mesh:
+    # Used by the agent only. The names resolve on the mesh's Docker network.
+    prometheus:
+      url: http://prometheus:9090
+    toxiproxy:
+      url: http://toxiproxy:8474
+      # Proxies owners opted in. Anything not listed is never touched.
+      proxies: [users, catalog, pricing, inventory, orders, payments, shipping, notifications, reviews]
+    docker: {}            # the socket mounted into the agent container
+    kubernetes:
+      contexts: []
+
+    # Used by the server only.
+    agentTokenEnv: CHAOS_AGENT_TOKEN   # the variable with this environment's agent token
+    allowedFaults: [toxiproxy.latency, toxiproxy.timeout, toxiproxy.reset-peer, toxiproxy.bandwidth, toxiproxy.slicer, docker.container-stop]
+    maxConcurrentRuns: 1               # runs share the gateway's metrics: one at a time
+    # When experiments may run here, recovery included. Left out: at any hour.
+    # windows:
+    #   timezone: Africa/Cairo
+    #   open:
+    #     - { days: [sun, mon, tue, wed, thu], from: "08:00", to: "18:00" }
+    # Extra traffic during a fault. The server and the agent both read this part.
+    load:
+      startLimit: 125                  # requests per second, until an admin sets another limit in the app
+      hardLimit: 1000                  # the most the app accepts
+      targets:
+        - { name: gateway, url: "http://gateway:8080/work" }
+    # Ready-made health checks. $service becomes the service picked in the editor.
+    # The metrics are the ones every service has (examples/mesh/CONTRACT.md).
+    checks:
+      services: [gateway, users, catalog, pricing, inventory, orders, payments, shipping, notifications, reviews]
+      templates:
+        - id: error-rate
+          name: Error rate
+          description: Share of requests answered with a 5xx error, over 30 seconds
+          unit: ratio
+          query: (sum(rate(demo_http_requests_total{service="$service",code=~"5.."}[30s])) or vector(0)) / sum(rate(demo_http_requests_total{service="$service"}[30s]))
+          max: 0.01
+        - id: latency-p99
+          name: Slowest 1% of requests
+          description: 99th percentile of the response time, over 30 seconds
+          unit: seconds
+          query: histogram_quantile(0.99, sum by (le) (rate(demo_http_request_duration_seconds_bucket{service="$service"}[30s])))
+          max: 1
+          for: 10s
+        - id: request-rate
+          name: Requests per second
+          description: Traffic that arrives, over 30 seconds. Shows that a service still gets work
+          unit: perSecond
+          query: sum(rate(demo_http_requests_total{service="$service"}[30s]))
+          min: 0.5
+          for: 10s
+
+guardrails:
+  maxDuration: 10m
+  maxBlastRadiusPercent: 50
+  maxTargets: 3
+  allowedFaults: [toxiproxy.latency, toxiproxy.timeout, toxiproxy.reset-peer, toxiproxy.bandwidth, toxiproxy.slicer, docker.container-stop]
+
+# Messages when a run needs somebody (docs/design.md 21.1). The addresses are
+# secrets, so only the names of the variables are here. Empty variable = no messages.
+notify:
+  msteams:
+    webhookEnv: CHAOS_MSTEAMS_WEBHOOK           # the common channel
+    # teams: { Shop: CHAOS_MSTEAMS_WEBHOOK_SHOP }  # a team with a channel of its own; pass the variable on in docker-compose.yml
+
+storage:
+  provider: sqlserver     # the server refuses a provider without a shared queue
+  dsnEnv: CHAOSCTL_SQLSERVER_DSN

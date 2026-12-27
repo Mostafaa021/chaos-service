@@ -1,0 +1,11 @@
+# Drop 60% of the packets one payment-service pod sends, for 60s.
+# Proof: that pod's request rate falls while the other two pick up the load.
+apiVersion: chaos-mesh.org/v1alpha1
+kind: NetworkChaos
+metadata: { name: payment-network-loss, namespace: payments }
+spec:
+  action: loss
+  mode: one
+  selector: { namespaces: [payments], labelSelectors: { app: payment-service } }
+  loss: { loss: "60", correlation: "0" }
+  duration: 60s

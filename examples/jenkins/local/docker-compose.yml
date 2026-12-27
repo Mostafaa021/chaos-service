@@ -1,0 +1,49 @@
+# A real Jenkins on this computer, to try the chaos stage of ../Jenkinsfile.
+# It uses the app of examples/server, which must be running.
+#
+#   cp .env.example .env              # then set both values
+#   docker compose up -d --build --wait
+#   open http://localhost:8085        # sign in as admin, open the job "chaos", Build with Parameters
+#   docker compose down -v            # removes it, with its builds
+#
+# Links in the log of a build start with http://web:8080. In your browser, that is http://localhost:8088.
+#
+# Only for trying: builds run in the container of Jenkins itself.
+name: chaos-jenkins
+
+services:
+  jenkins:
+    image: chaos-service/jenkins-local:latest
+    build: { context: .., dockerfile: local/Dockerfile }
+    environment:
+      CASC_JENKINS_CONFIG: /etc/chaos-jenkins/jenkins.yaml
+      CHAOS_SERVER_URL: http://web:8080   # the app, as people reach it
+      JENKINS_PUBLIC_URL: http://localhost:${JENKINS_PORT:-8085}/
+      JAVA_OPTS: -Djenkins.install.runSetupWizard=false -Xmx512m
+    secrets: [chaos-token, jenkins-admin-password]
+    volumes: ["home:/var/jenkins_home"]
+    networks: [app]
+    ports: ["127.0.0.1:${JENKINS_PORT:-8085}:8080"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "curl", "-fsSo", "/dev/null", "http://127.0.0.1:8080/login"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 60s
+
+# Files, not variables: a variable would be in the environment of every build.
+secrets:
+  chaos-token:
+    environment: CHAOS_JENKINS_TOKEN
+  jenkins-admin-password:
+    environment: JENKINS_ADMIN_PASSWORD
+
+networks:
+  app:
+    name: ${CHAOS_NETWORK:-chaos-server_control}
+    external: true
+
+volumes:
+  home:

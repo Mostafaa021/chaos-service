@@ -1,0 +1,313 @@
+# The nine services of the demo mesh that testers may break, in the cluster: the
+# same images and settings as examples/mesh/docker-compose.yml. A test compares
+# both files (internal/wiring/mesh_test.go). Two differences, on purpose:
+#   - services call each other directly, not through Toxiproxy: here Chaos Mesh
+#     does the slowing;
+#   - at least two copies of each. chaosctl never hits the last healthy one, so a
+#     service with a single copy could not be tested at all.
+# How to load the images and start everything: docs/review/25-mesh-on-kind.md.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: mesh
+  labels:
+    chaos.company/enabled: "true" # the owners' opt-in: without it chaosctl refuses
+  annotations:
+    chaos-mesh.org/inject: enabled # the same opt-in for Chaos Mesh
+---
+# What the agent may do here (the rules are in ../rbac.yaml).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: { name: chaosctl-target, namespace: mesh }
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: chaosctl-target }
+subjects: [{ kind: ServiceAccount, name: chaosctl, namespace: payments }]
+# shareProcessNamespace and the memory limits are there for the stress faults,
+# as in ../demo.yaml.
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: users, namespace: mesh }
+spec:
+  replicas: 2
+  selector: { matchLabels: { app: users } }
+  template:
+    metadata: { labels: { app: users } }
+    spec:
+      shareProcessNamespace: true
+      containers:
+        - name: svc
+          image: chaos-mesh/svc-dotnet:latest
+          imagePullPolicy: Never
+          env:
+            - { name: SERVICE_NAME, value: "users" }
+            - { name: DOWNSTREAMS, value: "notifications@notifications:8080?" }
+          resources:
+            requests: { cpu: 20m, memory: 64Mi }
+            limits: { memory: 256Mi }
+          ports: [{ containerPort: 8080 }]
+          readinessProbe:
+            httpGet: { path: /healthz, port: 8080 }
+            periodSeconds: 2
+---
+apiVersion: v1
+kind: Service
+metadata: { name: users, namespace: mesh }
+spec:
+  selector: { app: users }
+  ports: [{ port: 8080 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: catalog, namespace: mesh }
+spec:
+  replicas: 2
+  selector: { matchLabels: { app: catalog } }
+  template:
+    metadata: { labels: { app: catalog } }
+    spec:
+      shareProcessNamespace: true
+      containers:
+        - name: svc
+          image: chaos-mesh/svc-node:latest
+          imagePullPolicy: Never
+          env:
+            - { name: SERVICE_NAME, value: "catalog" }
+            - { name: DOWNSTREAMS, value: "pricing@pricing:8080!,inventory@inventory:8080!,reviews@reviews:8080?" }
+          resources:
+            requests: { cpu: 20m, memory: 64Mi }
+            limits: { memory: 256Mi }
+          ports: [{ containerPort: 8080 }]
+          readinessProbe:
+            httpGet: { path: /healthz, port: 8080 }
+            periodSeconds: 2
+---
+apiVersion: v1
+kind: Service
+metadata: { name: catalog, namespace: mesh }
+spec:
+  selector: { app: catalog }
+  ports: [{ port: 8080 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: pricing, namespace: mesh }
+spec:
+  replicas: 2
+  selector: { matchLabels: { app: pricing } }
+  template:
+    metadata: { labels: { app: pricing } }
+    spec:
+      shareProcessNamespace: true
+      containers:
+        - name: svc
+          image: chaos-mesh/svc-go:latest
+          imagePullPolicy: Never
+          env:
+            - { name: SERVICE_NAME, value: "pricing" }
+            - { name: DOWNSTREAMS, value: "users@users:8080?,inventory@inventory:8080?" }
+          resources:
+            requests: { cpu: 20m, memory: 64Mi }
+            limits: { memory: 256Mi }
+          ports: [{ containerPort: 8080 }]
+          readinessProbe:
+            httpGet: { path: /healthz, port: 8080 }
+            periodSeconds: 2
+---
+apiVersion: v1
+kind: Service
+metadata: { name: pricing, namespace: mesh }
+spec:
+  selector: { app: pricing }
+  ports: [{ port: 8080 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: inventory, namespace: mesh }
+spec:
+  replicas: 2
+  selector: { matchLabels: { app: inventory } }
+  template:
+    metadata: { labels: { app: inventory } }
+    spec:
+      shareProcessNamespace: true
+      containers:
+        - name: svc
+          image: chaos-mesh/svc-java:latest
+          imagePullPolicy: Never
+          env:
+            - { name: SERVICE_NAME, value: "inventory" }
+            - { name: DOWNSTREAMS, value: "shipping@shipping:8080?" }
+          resources:
+            requests: { cpu: 20m, memory: 64Mi }
+            limits: { memory: 256Mi }
+          ports: [{ containerPort: 8080 }]
+          readinessProbe:
+            httpGet: { path: /healthz, port: 8080 }
+            periodSeconds: 2
+---
+apiVersion: v1
+kind: Service
+metadata: { name: inventory, namespace: mesh }
+spec:
+  selector: { app: inventory }
+  ports: [{ port: 8080 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: orders, namespace: mesh }
+spec:
+  replicas: 2
+  selector: { matchLabels: { app: orders } }
+  template:
+    metadata: { labels: { app: orders } }
+    spec:
+      shareProcessNamespace: true
+      containers:
+        - name: svc
+          image: chaos-mesh/svc-dotnet:latest
+          imagePullPolicy: Never
+          env:
+            - { name: SERVICE_NAME, value: "orders" }
+            - { name: UPSTREAM_TIMEOUT, value: "1200ms" }
+            - { name: DOWNSTREAMS, value: "payments@payments:8080!,inventory@inventory:8080!,shipping@shipping:8080!,notifications@notifications:8080?,reviews@reviews:8080?" }
+          resources:
+            requests: { cpu: 20m, memory: 64Mi }
+            limits: { memory: 256Mi }
+          ports: [{ containerPort: 8080 }]
+          readinessProbe:
+            httpGet: { path: /healthz, port: 8080 }
+            periodSeconds: 2
+---
+apiVersion: v1
+kind: Service
+metadata: { name: orders, namespace: mesh }
+spec:
+  selector: { app: orders }
+  ports: [{ port: 8080 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: payments, namespace: mesh }
+spec:
+  replicas: 2
+  selector: { matchLabels: { app: payments } }
+  template:
+    metadata: { labels: { app: payments } }
+    spec:
+      shareProcessNamespace: true
+      containers:
+        - name: svc
+          image: chaos-mesh/svc-java:latest
+          imagePullPolicy: Never
+          env:
+            - { name: SERVICE_NAME, value: "payments" }
+            - { name: DOWNSTREAMS, value: "users@users:8080!,notifications@notifications:8080?,reviews@reviews:8080?" }
+          resources:
+            requests: { cpu: 20m, memory: 64Mi }
+            limits: { memory: 256Mi }
+          ports: [{ containerPort: 8080 }]
+          readinessProbe:
+            httpGet: { path: /healthz, port: 8080 }
+            periodSeconds: 2
+---
+apiVersion: v1
+kind: Service
+metadata: { name: payments, namespace: mesh }
+spec:
+  selector: { app: payments }
+  ports: [{ port: 8080 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: shipping, namespace: mesh }
+spec:
+  replicas: 2
+  selector: { matchLabels: { app: shipping } }
+  template:
+    metadata: { labels: { app: shipping } }
+    spec:
+      shareProcessNamespace: true
+      containers:
+        - name: svc
+          image: chaos-mesh/svc-dotnet:latest
+          imagePullPolicy: Never
+          env:
+            - { name: SERVICE_NAME, value: "shipping" }
+            - { name: DOWNSTREAMS, value: "notifications@notifications:8080?" }
+          resources:
+            requests: { cpu: 20m, memory: 64Mi }
+            limits: { memory: 256Mi }
+          ports: [{ containerPort: 8080 }]
+          readinessProbe:
+            httpGet: { path: /healthz, port: 8080 }
+            periodSeconds: 2
+---
+apiVersion: v1
+kind: Service
+metadata: { name: shipping, namespace: mesh }
+spec:
+  selector: { app: shipping }
+  ports: [{ port: 8080 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: notifications, namespace: mesh }
+spec:
+  replicas: 2
+  selector: { matchLabels: { app: notifications } }
+  template:
+    metadata: { labels: { app: notifications } }
+    spec:
+      shareProcessNamespace: true
+      containers:
+        - name: svc
+          image: chaos-mesh/svc-go:latest
+          imagePullPolicy: Never
+          env:
+            - { name: SERVICE_NAME, value: "notifications" }
+          resources:
+            requests: { cpu: 20m, memory: 64Mi }
+            limits: { memory: 256Mi }
+          ports: [{ containerPort: 8080 }]
+          readinessProbe:
+            httpGet: { path: /healthz, port: 8080 }
+            periodSeconds: 2
+---
+apiVersion: v1
+kind: Service
+metadata: { name: notifications, namespace: mesh }
+spec:
+  selector: { app: notifications }
+  ports: [{ port: 8080 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: reviews, namespace: mesh }
+spec:
+  replicas: 2
+  selector: { matchLabels: { app: reviews } }
+  template:
+    metadata: { labels: { app: reviews } }
+    spec:
+      shareProcessNamespace: true
+      containers:
+        - name: svc
+          image: chaos-mesh/svc-node:latest
+          imagePullPolicy: Never
+          env:
+            - { name: SERVICE_NAME, value: "reviews" }
+            - { name: DOWNSTREAMS, value: "users@users:8080?" }
+          resources:
+            requests: { cpu: 20m, memory: 64Mi }
+            limits: { memory: 256Mi }
+          ports: [{ containerPort: 8080 }]
+          readinessProbe:
+            httpGet: { path: /healthz, port: 8080 }
+            periodSeconds: 2
+---
+apiVersion: v1
+kind: Service
+metadata: { name: reviews, namespace: mesh }
+spec:
+  selector: { app: reviews }
+  ports: [{ port: 8080 }]

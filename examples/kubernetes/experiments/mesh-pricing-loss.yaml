@@ -1,0 +1,22 @@
+# Go: one of two pricing copies loses packets. catalog needs
+# pricing and gives up after 800 ms, as long as pricing waits for its own calls: so
+# about 15 % of the answers of the gateway are errors, which the limit allows.
+apiVersion: chaos/v1
+kind: Experiment
+metadata: { name: mesh-pricing-loss, team: pricing }
+spec:
+  environment: cluster
+  target:
+    kind: kubernetes
+    namespace: mesh
+    selector: { app: pricing }
+  fault:
+    type: chaosmesh.network-loss
+    params: { lossPercent: 10 }
+  blastRadius: { mode: count, value: 1, minHealthyRemaining: 1 }
+  duration: 40s
+  steadyState:
+    - name: gateway-error-rate
+      query: (sum(rate(demo_http_requests_total{service="gateway",code=~"5.."}[30s])) or vector(0)) / sum(rate(demo_http_requests_total{service="gateway"}[30s]))
+      max: 0.5
+  recovery: { within: 90s }

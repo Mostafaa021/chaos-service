@@ -1,0 +1,65 @@
+# The small demo: payment-service (3 replicas of the mesh's Go service) and
+# constant load. Prometheus is in prometheus.yaml, the 10 services in mesh/.
+#   kind load docker-image chaos-mesh/svc-go:latest --name chaos
+#   kubectl --context kind-chaos apply -f examples/kubernetes/demo.yaml -f examples/kubernetes/prometheus.yaml
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: payments
+  labels:
+    chaos.company/enabled: "true" # the owners' opt-in: without it chaosctl refuses
+  annotations:
+    chaos-mesh.org/inject: enabled # the same opt-in for Chaos Mesh (chaos-mesh/values.yaml)
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: payment-service, namespace: payments }
+spec:
+  replicas: 3
+  selector: { matchLabels: { app: payment-service } }
+  template:
+    metadata: { labels: { app: payment-service } }
+    spec:
+      # The pause process then clears away what a stress fault leaves behind; the
+      # service itself, as PID 1, would not (review 18, open point 5).
+      shareProcessNamespace: true
+      containers:
+        - name: svc
+          image: chaos-mesh/svc-go:latest
+          imagePullPolicy: Never
+          env: [{ name: SERVICE_NAME, value: payment-service }]
+          resources: # without a memory limit chaosmesh.memory-stress refuses the pod
+            requests: { cpu: 20m, memory: 32Mi }
+            limits: { memory: 256Mi }
+          ports: [{ containerPort: 8080 }]
+          readinessProbe:
+            httpGet: { path: /healthz, port: 8080 }
+            periodSeconds: 2
+---
+apiVersion: v1
+kind: Service
+metadata: { name: payment-service, namespace: payments }
+spec:
+  selector: { app: payment-service }
+  ports: [{ port: 8080 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: loadgen, namespace: payments }
+spec:
+  replicas: 2 # faults may hit one of them: the other keeps the metrics alive
+  selector: { matchLabels: { app: loadgen } }
+  template:
+    metadata: { labels: { app: loadgen } }
+    spec:
+      containers:
+        - name: loadgen
+          image: chaos-mesh/svc-go:latest
+          imagePullPolicy: Never
+          env:
+            - { name: MODE, value: loadgen }
+            - { name: TARGET, value: "http://payment-service:8080/work" }
+            - { name: RPS, value: "10" }
+          resources:
+            requests: { cpu: 20m, memory: 32Mi }
+            limits: { memory: 256Mi }

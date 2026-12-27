@@ -1,0 +1,51 @@
+# Adds the local kind cluster to the stack of docker-compose.yml, as a second
+# environment with an agent of its own.
+#
+#   kubectl --context kind-chaos apply -f ../kubernetes/demo.yaml
+#   node ../../scripts/cluster-agent.mjs          # the agent's own access to the cluster
+#   (set CHAOS_CLUSTER_AGENT_TOKEN in .env)
+#   docker compose -f docker-compose.yml -f docker-compose.cluster.yml up -d --build --wait
+#
+# A separate file, so that the stack also works without a cluster.
+services:
+  server:
+    environment:
+      CHAOS_CLUSTER_AGENT_TOKEN: ${CHAOS_CLUSTER_AGENT_TOKEN:?set CHAOS_CLUSTER_AGENT_TOKEN in .env}
+    volumes: ["./chaosctl.cluster.yaml:/etc/chaos/chaosctl.yaml:ro"]
+
+  agent:
+    volumes: ["./chaosctl.cluster.yaml:/etc/chaos/chaosctl.yaml:ro"]
+
+  # It has nothing to do for the cluster: Chaos Mesh ends its faults by itself.
+  watchdog:
+    volumes: ["./chaosctl.cluster.yaml:/etc/chaos/chaosctl.yaml:ro"]
+
+  # No Docker socket, and no way to the mesh: it can only do what its cluster
+  # account allows (examples/kubernetes/rbac.yaml).
+  cluster-agent:
+    image: chaos-service/chaosctl:latest
+    command: [agent]
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    user: "${CHAOS_CLUSTER_AGENT_UID:-65532}"   # Linux: your own id (id -u), because only you may read the kubeconfig
+    depends_on:
+      server: { condition: service_healthy }
+    environment:
+      CHAOSCTL_CONFIG: /etc/chaos/chaosctl.yaml
+      CHAOS_SERVER_URL: http://server:8080
+      CHAOS_AGENT_TOKEN: ${CHAOS_CLUSTER_AGENT_TOKEN:?}
+    networks: [control, kind]
+    volumes:
+      - ./chaosctl.cluster.yaml:/etc/chaos/chaosctl.yaml:ro
+      - type: bind
+        source: ./cluster.kubeconfig
+        target: /etc/chaos/cluster.kubeconfig
+        read_only: true
+        bind: { create_host_path: false }   # a missing file is an error, not a new folder
+    stop_grace_period: 5m
+
+networks:
+  kind:
+    external: true

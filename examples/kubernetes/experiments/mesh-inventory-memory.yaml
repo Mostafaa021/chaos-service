@@ -1,0 +1,20 @@
+# Java: 100 MB more in one of two inventory copies, which may use 256 MiB.
+apiVersion: chaos/v1
+kind: Experiment
+metadata: { name: mesh-inventory-memory, team: inventory }
+spec:
+  environment: cluster
+  target:
+    kind: kubernetes
+    namespace: mesh
+    selector: { app: inventory }
+  fault:
+    type: chaosmesh.memory-stress
+    params: { sizeMB: 100 }
+  blastRadius: { mode: count, value: 1, minHealthyRemaining: 1 }
+  duration: 40s
+  steadyState:
+    - name: gateway-error-rate
+      query: (sum(rate(demo_http_requests_total{service="gateway",code=~"5.."}[30s])) or vector(0)) / sum(rate(demo_http_requests_total{service="gateway"}[30s]))
+      max: 0.05
+  recovery: { within: 90s }

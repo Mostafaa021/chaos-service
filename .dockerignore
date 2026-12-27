@@ -1,0 +1,7 @@
+.git
+.chaosctl
+reports
+**/.env
+examples/mesh/svc-*/bin
+examples/mesh/svc-*/obj
+**/node_modules

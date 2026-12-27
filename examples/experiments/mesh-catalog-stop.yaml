@@ -1,0 +1,24 @@
+# Stack matrix (Node.js): stop 1 of 2 catalog replicas → the other serves (expected: Passed, container restarted).
+apiVersion: chaos/v1
+kind: Experiment
+metadata: { name: mesh-catalog-stop, team: catalog }
+spec:
+  environment: mesh
+  target:
+    kind: docker
+    selector: { com.docker.compose.project: chaos-mesh, com.docker.compose.service: catalog }
+  fault:
+    type: docker.container-stop
+    params: { mode: stop }
+  blastRadius: { mode: percent, value: 50, minHealthyRemaining: 1 }
+  duration: 30s
+  steadyState:
+    - name: gateway-error-rate
+      query: (sum(rate(demo_http_requests_total{service="gateway",code=~"5.."}[30s])) or vector(0)) / sum(rate(demo_http_requests_total{service="gateway"}[30s]))
+      # 10%, not 5%: in this harness, a replica dying can stall Toxiproxy for ~3s
+      # (design §32.6), a short blip of ~6% over the 30s window. A real problem,
+      # like the old 50-60% outage for the whole fault, still fails clearly.
+      max: 0.10
+  abortWhen:
+    - { ref: gateway-error-rate, max: 0.15, for: 15s }
+  recovery: { within: 60s }

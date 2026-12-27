@@ -1,0 +1,55 @@
+{{- if and .Values.ingress.enabled (not .Values.agent.serverUrl) }}
+{{- if .Values.publicUrl }}{{ fail "publicUrl is only for a try without an Ingress: set ingress.enabled=false, or use host" }}{{ end }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "chaos.name" . }}
+  labels: {{- include "chaos.labels" (dict "root" . "part" "web") | nindent 4 }}
+  {{- with .Values.ingress.annotations }}
+  annotations: {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with .Values.ingress.className }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  tls:
+    - hosts: [{{ required "set host, the name people open, for example chaos.example.com" .Values.host | quote }}]
+      {{- with .Values.ingress.tlsSecret }}
+      secretName: {{ . }}
+      {{- end }}
+  rules:
+    - host: {{ .Values.host | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend: { service: { name: {{ include "chaos.name" . }}-web, port: { name: http } } }
+{{- if .Values.ingress.agents.enabled }}
+---
+# Agents of other clusters. The server answers here only to the token of an environment.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "chaos.name" . }}-agents
+  labels: {{- include "chaos.labels" (dict "root" . "part" "server") | nindent 4 }}
+  {{- with .Values.ingress.agents.annotations }}
+  annotations: {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with .Values.ingress.className }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  tls:
+    - hosts: [{{ .Values.host | quote }}]
+      {{- with .Values.ingress.tlsSecret }}
+      secretName: {{ . }}
+      {{- end }}
+  rules:
+    - host: {{ .Values.host | quote }}
+      http:
+        paths:
+          - path: /agent/
+            pathType: Prefix
+            backend: { service: { name: {{ include "chaos.name" . }}-server, port: { name: http } } }
+{{- end }}
+{{- end }}

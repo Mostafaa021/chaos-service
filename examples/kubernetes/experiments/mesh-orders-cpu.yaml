@@ -1,0 +1,20 @@
+# .NET: one busy process in one of two orders copies.
+apiVersion: chaos/v1
+kind: Experiment
+metadata: { name: mesh-orders-cpu, team: orders }
+spec:
+  environment: cluster
+  target:
+    kind: kubernetes
+    namespace: mesh
+    selector: { app: orders }
+  fault:
+    type: chaosmesh.cpu-stress
+    params: { workers: 1, loadPercent: 80 }
+  blastRadius: { mode: count, value: 1, minHealthyRemaining: 1 }
+  duration: 40s
+  steadyState:
+    - name: gateway-error-rate
+      query: (sum(rate(demo_http_requests_total{service="gateway",code=~"5.."}[30s])) or vector(0)) / sum(rate(demo_http_requests_total{service="gateway"}[30s]))
+      max: 0.05
+  recovery: { within: 90s }

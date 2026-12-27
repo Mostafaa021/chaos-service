@@ -1,0 +1,11 @@
+[
+  { "name": "users",         "listen": "0.0.0.0:20001", "upstream": "users:8080",         "enabled": true },
+  { "name": "catalog",       "listen": "0.0.0.0:20002", "upstream": "catalog:8080",       "enabled": true },
+  { "name": "pricing",       "listen": "0.0.0.0:20003", "upstream": "pricing:8080",       "enabled": true },
+  { "name": "inventory",     "listen": "0.0.0.0:20004", "upstream": "inventory:8080",     "enabled": true },
+  { "name": "orders",        "listen": "0.0.0.0:20005", "upstream": "orders:8080",        "enabled": true },
+  { "name": "payments",      "listen": "0.0.0.0:20006", "upstream": "payments:8080",      "enabled": true },
+  { "name": "shipping",      "listen": "0.0.0.0:20007", "upstream": "shipping:8080",      "enabled": true },
+  { "name": "notifications", "listen": "0.0.0.0:20008", "upstream": "notifications:8080", "enabled": true },
+  { "name": "reviews",       "listen": "0.0.0.0:20009", "upstream": "reviews:8080",       "enabled": true }
+]

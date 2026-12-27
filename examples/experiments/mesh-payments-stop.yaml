@@ -1,0 +1,16 @@
+# Single replica + minHealthyRemaining 1 → nothing safe to stop (expected: Skipped, nothing touched).
+apiVersion: chaos/v1
+kind: Experiment
+metadata: { name: mesh-payments-stop, team: payments }
+spec:
+  environment: mesh
+  target:
+    kind: docker
+    selector: { com.docker.compose.project: chaos-mesh, com.docker.compose.service: payments }
+  fault: { type: docker.container-stop }
+  blastRadius: { mode: percent, value: 50, minHealthyRemaining: 1 }
+  duration: 30s
+  steadyState:
+    - name: gateway-error-rate
+      query: (sum(rate(demo_http_requests_total{service="gateway",code=~"5.."}[30s])) or vector(0)) / sum(rate(demo_http_requests_total{service="gateway"}[30s]))
+      max: 0.05

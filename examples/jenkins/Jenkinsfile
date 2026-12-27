@@ -1,0 +1,96 @@
+// Chaos stage for a service pipeline, through the chaos server (design §17).
+//
+// The server runs the experiment and undoes its fault. This build only starts it,
+// shows it live, and waits for the result, so it needs nothing but:
+//   - the address of the app (CHAOS_SERVER below);
+//   - a Jenkins "secret text" credential "chaos-token": the token of a pipeline
+//     account, which an administrator creates in the app on the page Users;
+//   - the chaosctl image, or the chaosctl binary on the agent;
+//   - an experiment that is saved in the app under the name below.
+// Without a chaos server, use Jenkinsfile.local.
+//
+// Exit codes → build result:
+//   0 Passed, Measured                         → SUCCESS
+//   1 Failed: the service has a weakness       → FAILURE
+//   2 Inconclusive, Skipped, Rejected, stopped → UNSTABLE
+//   3 Error: the tool or its setup             → UNSTABLE
+//   4 NeedsManualIntervention                  → FAILURE: a fault may still be active
+//
+// Only a SUCCESS goes on to production.
+
+pipeline {
+  agent {
+    kubernetes {
+      yaml '''
+        apiVersion: v1
+        kind: Pod
+        spec:
+          containers:
+            - name: chaosctl
+              image: registry.internal/chaos/chaosctl:latest
+              command: ["sleep"]
+              args: ["infinity"]
+      '''
+    }
+  }
+
+  options { disableConcurrentBuilds() }
+
+  environment {
+    CHAOS_SERVER = 'https://chaos.internal'
+    EXPERIMENT   = 'payment-pod-kill'
+    // The same key never starts a second run, also when this stage is retried.
+    CHAOS_KEY    = "${JOB_NAME}:${BUILD_NUMBER}:payment-pod-kill"
+  }
+
+  stages {
+    stage('Deploy to staging') {
+      // End with "kubectl rollout status" or the like: while pods are still being
+      // replaced, the chaos test has no verdict (exit code 2).
+      steps { echo 'deploy …' }
+    }
+
+    stage('Chaos test') {
+      options { timeout(time: 30, unit: 'MINUTES') }
+      steps {
+        container('chaosctl') {
+          withCredentials([string(credentialsId: 'chaos-token', variable: 'CHAOS_TOKEN')]) {
+            script {
+              // chaosctl shows the link to this build ($BUILD_URL) at the run in the app.
+              def code = sh(returnStatus: true, script: '''
+                chaosctl run "$EXPERIMENT" --server "$CHAOS_SERVER" \
+                  --idempotency-key "$CHAOS_KEY" \
+                  --junit reports/chaos.xml \
+                  --report reports/chaos.json
+              ''')
+              if (code == 0)      { echo 'Chaos: passed' }
+              else if (code == 1) { error 'Chaos: the service did not tolerate the fault' }
+              else if (code == 4) { error 'Chaos: a fault may still be active, see the page of the run' }
+              else                { unstable "Chaos: no clear result (exit ${code})" }
+            }
+          }
+        }
+      }
+      post {
+        // Needed for every stopped build: Jenkins gives the chaosctl above only a few
+        // seconds to end the run. This one waits until the fault is undone.
+        aborted {
+          container('chaosctl') {
+            withCredentials([string(credentialsId: 'chaos-token', variable: 'CHAOS_TOKEN')]) {
+              sh 'chaosctl abort --server "$CHAOS_SERVER" --idempotency-key "$CHAOS_KEY"'
+            }
+          }
+        }
+        always {
+          junit allowEmptyResults: true, testResults: 'reports/chaos.xml'
+          archiveArtifacts allowEmptyArchive: true, artifacts: 'reports/chaos.json'
+        }
+      }
+    }
+
+    stage('Deploy to production') {
+      when { expression { currentBuild.currentResult == 'SUCCESS' } }
+      steps { echo 'deploy …' }
+    }
+  }
+}

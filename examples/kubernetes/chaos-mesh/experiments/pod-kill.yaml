@@ -1,0 +1,9 @@
+# Kill 1 of the 3 payment-service pods; the Deployment replaces it.
+# Proof: the pod name changes and the Deployment is back to 3/3 (design §32.8).
+apiVersion: chaos-mesh.org/v1alpha1
+kind: PodChaos
+metadata: { name: payment-pod-kill, namespace: payments }
+spec:
+  action: pod-kill
+  mode: one
+  selector: { namespaces: [payments], labelSelectors: { app: payment-service } }

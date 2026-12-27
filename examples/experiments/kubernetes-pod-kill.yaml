@@ -1,0 +1,24 @@
+# Kubernetes example (not part of the mesh): kill 1 of N payment-service pods in staging.
+# Requires: namespace labelled chaos.company/enabled=true and kube context "staging"
+# allowed in chaosctl.yaml.
+apiVersion: chaos/v1
+kind: Experiment
+metadata: { name: payment-pod-kill, team: payments }
+spec:
+  environment: staging
+  target:
+    kind: kubernetes
+    namespace: payments
+    selector: { app: payment-service }
+  fault:
+    type: kubernetes.pod-kill
+    params: { gracePeriodSeconds: 0 }
+  blastRadius: { mode: count, value: 1, minHealthyRemaining: 2 }
+  duration: 2m
+  steadyState:
+    - name: error-rate
+      query: sum(rate(http_requests_total{app="payment-service",code=~"5.."}[1m])) / sum(rate(http_requests_total{app="payment-service"}[1m]))
+      max: 0.01
+  abortWhen:
+    - { ref: error-rate, max: 0.10, for: 30s }
+  recovery: { within: 3m }

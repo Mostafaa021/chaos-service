@@ -1,0 +1,58 @@
+# The entrance of the mesh and its constant load. Their namespace is not opted in
+# (../prometheus.yaml makes it), so no fault can hit them.
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: gateway, namespace: mesh-edge }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: gateway } }
+  template:
+    metadata: { labels: { app: gateway } }
+    spec:
+      containers:
+        - name: svc
+          image: chaos-mesh/svc-go:latest
+          imagePullPolicy: Never
+          env:
+            - { name: SERVICE_NAME, value: "gateway" }
+            - { name: MODE, value: "gateway" }
+            - { name: UPSTREAM_TIMEOUT, value: "2s" }
+            - { name: DOWNSTREAMS, value: "users@users.mesh:8080!,catalog@catalog.mesh:8080!,orders@orders.mesh:8080!,reviews@reviews.mesh:8080?" }
+          resources:
+            requests: { cpu: 20m, memory: 64Mi }
+            limits: { memory: 256Mi }
+          ports: [{ containerPort: 8080 }]
+          readinessProbe:
+            httpGet: { path: /healthz, port: 8080 }
+            periodSeconds: 2
+---
+apiVersion: v1
+kind: Service
+metadata: { name: gateway, namespace: mesh-edge }
+spec:
+  # Also on the node's port 30080, for the extra traffic of the chaos agent. Only
+  # Docker's network "kind" can reach it: kind-config.yaml doesn't publish it.
+  type: NodePort
+  selector: { app: gateway }
+  ports: [{ port: 8080, nodePort: 30080 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: loadgen, namespace: mesh-edge }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: loadgen } }
+  template:
+    metadata: { labels: { app: loadgen } }
+    spec:
+      containers:
+        - name: svc
+          image: chaos-mesh/svc-go:latest
+          imagePullPolicy: Never
+          env:
+            - { name: MODE, value: "loadgen" }
+            - { name: TARGET, value: "http://gateway:8080/work" }
+            - { name: RPS, value: "30" }
+          resources:
+            requests: { cpu: 20m, memory: 64Mi }
+            limits: { memory: 256Mi }

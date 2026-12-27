@@ -1,0 +1,46 @@
+{{- /* The least an agent needs, the same as examples/kubernetes/rbac.yaml (a test
+compares them). For the whole cluster only: read namespaces, for the opt-in label. */}}
+{{- $agent := printf "%s-agent" (include "chaos.name" .) }}
+{{- $role := printf "%s-%s" .Release.Namespace $agent }}
+{{- $labels := include "chaos.labels" (dict "root" . "part" "agent") }}
+{{- $ns := .Release.Namespace }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $role }}-read-namespaces
+  labels: {{- $labels | nindent 4 }}
+rules:
+  - { apiGroups: [""], resources: [namespaces], verbs: [get] }
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $role }}-read-namespaces
+  labels: {{- $labels | nindent 4 }}
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: {{ $role }}-read-namespaces }
+subjects: [{ kind: ServiceAccount, name: {{ $agent }}, namespace: {{ $ns }} }]
+{{- range .Values.agent.namespaces }}
+{{- if eq . $ns }}{{ fail "agent.namespaces must not contain the namespace of the chaos service itself" }}{{ end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $role }}
+  namespace: {{ . }}
+  labels: {{- $labels | nindent 4 }}
+rules:
+  - { apiGroups: [""], resources: [pods], verbs: [get, list] }
+  - { apiGroups: [""], resources: [pods/eviction], verbs: [create] }
+  - { apiGroups: [policy], resources: [poddisruptionbudgets], verbs: [list] }
+  - { apiGroups: [apps], resources: [deployments, replicasets, statefulsets, daemonsets], verbs: [get] }
+  - { apiGroups: [chaos-mesh.org], resources: [networkchaos, dnschaos, stresschaos], verbs: [get, list, create, delete] }
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $role }}
+  namespace: {{ . }}
+  labels: {{- $labels | nindent 4 }}
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ $role }} }
+subjects: [{ kind: ServiceAccount, name: {{ $agent }}, namespace: {{ $ns }} }]
+{{- end }}

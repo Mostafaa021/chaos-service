@@ -1,0 +1,32 @@
+# k6 load profiles against the demo mesh (design §32.8). Start the mesh first:
+#   docker compose -f examples/mesh/docker-compose.yml up -d --wait
+# then run one profile (it exits when done):
+#   docker compose -f examples/load/k6/docker-compose.yml run --rm k6                      # smoke
+#   docker compose -f examples/load/k6/docker-compose.yml run --rm -e K6_PROFILE=ramp k6   # ramp | spike | soak | step
+#
+# Its own Compose project on purpose: the e2e suite requires every container of
+# the mesh project to be running (test/e2e assertInvariants), and a k6 container
+# is one-off and exits. It joins the mesh's network to reach the gateway and
+# Prometheus, where its k6_* metrics land (tagged testid=<profile>).
+name: chaos-load
+
+services:
+  k6:
+    image: grafana/k6:2.4.0
+    restart: "no"
+    volumes: ["./:/scripts:ro"]
+    environment:
+      K6_PROFILE: ${K6_PROFILE:-smoke}
+      TARGET: http://gateway:8080/work
+      ALLOWED_HOSTS: gateway
+      K6_PROMETHEUS_RW_SERVER_URL: http://prometheus:9090/api/v1/write
+      K6_PROMETHEUS_RW_TREND_STATS: avg,p(95),p(99),max
+    command: ["run", "--quiet", "-o", "experimental-prometheus-rw", "/scripts/mesh.js"]
+    networks: [mesh]
+
+networks:
+  mesh:
+    # The default network of the mesh project (name: chaos-mesh). If the mesh is
+    # not up, Compose stops here with "network chaos-mesh_default not found".
+    name: chaos-mesh_default
+    external: true

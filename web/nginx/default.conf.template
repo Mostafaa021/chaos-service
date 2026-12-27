@@ -1,0 +1,52 @@
+server {
+    listen 8080;
+    server_tokens off;
+    root /usr/share/nginx/html;
+    include /etc/nginx/security-headers.conf;
+
+    gzip on;
+    # Not text/event-stream: compressing would hold live events back.
+    gzip_types text/css application/javascript image/svg+xml application/json;
+
+    # Looked up again every 10 s, so a recreated server container is found.
+    resolver ${NGINX_LOCAL_RESOLVERS} valid=10s;
+
+    location /api/ {
+        set $api ${CHAOS_API_URL};
+        proxy_pass $api;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $http_host;
+        # Live events pass through at once. The server sends a sign of life every 15 s.
+        proxy_buffering off;
+        # A server that is gone must not hold a page for a minute.
+        proxy_connect_timeout 5s;
+        proxy_read_timeout 60s;
+        client_max_body_size 1m;
+    }
+
+    # Agents talk to the server directly; from here there is no way to it.
+    location /agent/ {
+        return 404;
+    }
+
+    location = /healthz {
+        access_log off;
+        default_type text/plain;
+        return 200 "ok\n";
+    }
+
+    # File names hold a hash of the content, so they never change.
+    location ~ "^/[^/]+-[A-Za-z0-9_-]{8}\.(js|css)$" {
+        include /etc/nginx/security-headers.conf;
+        add_header Cache-Control "public, max-age=31536000, immutable" always;
+        try_files $uri =404;
+    }
+
+    # Every other address is a page of the app.
+    location / {
+        include /etc/nginx/security-headers.conf;
+        add_header Cache-Control "no-cache" always;
+        try_files $uri /index.html;
+    }
+}

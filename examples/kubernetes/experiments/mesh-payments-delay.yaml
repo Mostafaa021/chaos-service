@@ -1,0 +1,25 @@
+# One of two payments copies answers late. orders waits for it, so orders gets
+# slow too, but nothing fails: its timeout is 1.2 s.
+apiVersion: chaos/v1
+kind: Experiment
+metadata: { name: mesh-payments-delay, team: payments }
+spec:
+  environment: cluster
+  target:
+    kind: kubernetes
+    namespace: mesh
+    selector: { app: payments }
+  fault:
+    type: chaosmesh.network-delay
+    params: { latencyMs: 100, jitterMs: 0 }
+  blastRadius: { mode: count, value: 1, minHealthyRemaining: 1 }
+  duration: 40s
+  steadyState:
+    - name: gateway-error-rate
+      query: (sum(rate(demo_http_requests_total{service="gateway",code=~"5.."}[30s])) or vector(0)) / sum(rate(demo_http_requests_total{service="gateway"}[30s]))
+      max: 0.05
+    - name: orders-p99-seconds
+      query: histogram_quantile(0.99, sum by (le) (rate(demo_http_request_duration_seconds_bucket{service="orders"}[30s])))
+      max: 2
+      for: 10s
+  recovery: { within: 90s }

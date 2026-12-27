@@ -1,0 +1,18 @@
+# Critical dependency gets slower than its callers' timeout → errors → abort (expected: Failed).
+apiVersion: chaos/v1
+kind: Experiment
+metadata: { name: mesh-payments-latency, team: payments }
+spec:
+  environment: mesh
+  target: { kind: toxiproxy }
+  fault:
+    type: toxiproxy.latency
+    params: { proxy: payments, latencyMs: 2000 }
+  duration: 90s
+  steadyState:
+    - name: gateway-error-rate
+      query: (sum(rate(demo_http_requests_total{service="gateway",code=~"5.."}[30s])) or vector(0)) / sum(rate(demo_http_requests_total{service="gateway"}[30s]))
+      max: 0.01
+  abortWhen:
+    - { ref: gateway-error-rate, max: 0.05, for: 10s }
+  recovery: { within: 60s }

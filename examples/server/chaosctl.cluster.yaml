@@ -1,0 +1,143 @@
+# Config of this folder's stack together with docker-compose.cluster.yml: the
+# demo mesh and the local kind cluster. The mesh part is the one of chaosctl.yaml
+# (a test compares them).
+environments:
+  mesh:
+    # Used by the agent only. The names resolve on the mesh's Docker network.
+    prometheus:
+      url: http://prometheus:9090
+    toxiproxy:
+      url: http://toxiproxy:8474
+      # Proxies owners opted in. Anything not listed is never touched.
+      proxies: [users, catalog, pricing, inventory, orders, payments, shipping, notifications, reviews]
+    docker: {}            # the socket mounted into the agent container
+    kubernetes:
+      contexts: []
+
+    # Used by the server only.
+    agentTokenEnv: CHAOS_AGENT_TOKEN   # the variable with this environment's agent token
+    allowedFaults: [toxiproxy.latency, toxiproxy.timeout, toxiproxy.reset-peer, toxiproxy.bandwidth, toxiproxy.slicer, docker.container-stop]
+    maxConcurrentRuns: 1               # runs share the gateway's metrics: one at a time
+    # Extra traffic during a fault. The server and the agent both read this part.
+    load:
+      startLimit: 125                  # requests per second, until an admin sets another limit in the app
+      hardLimit: 1000                  # the most the app accepts
+      targets:
+        - { name: gateway, url: "http://gateway:8080/work" }
+    # Ready-made health checks. $service becomes the service picked in the editor.
+    # The metrics are the ones every service has (examples/mesh/CONTRACT.md).
+    checks:
+      services: [gateway, users, catalog, pricing, inventory, orders, payments, shipping, notifications, reviews]
+      templates:
+        - id: error-rate
+          name: Error rate
+          description: Share of requests answered with a 5xx error, over 30 seconds
+          unit: ratio
+          query: (sum(rate(demo_http_requests_total{service="$service",code=~"5.."}[30s])) or vector(0)) / sum(rate(demo_http_requests_total{service="$service"}[30s]))
+          max: 0.01
+        - id: latency-p99
+          name: Slowest 1% of requests
+          description: 99th percentile of the response time, over 30 seconds
+          unit: seconds
+          query: histogram_quantile(0.99, sum by (le) (rate(demo_http_request_duration_seconds_bucket{service="$service"}[30s])))
+          max: 1
+          for: 10s
+        - id: request-rate
+          name: Requests per second
+          description: Traffic that arrives, over 30 seconds. Shows that a service still gets work
+          unit: perSecond
+          query: sum(rate(demo_http_requests_total{service="$service"}[30s]))
+          min: 0.5
+          for: 10s
+
+  cluster:
+    # Used by the cluster's agent only. The name is the kind node on Docker's network "kind".
+    prometheus:
+      url: http://chaos-control-plane:30090
+    docker: {}
+    kubernetes:
+      kubeconfig: /etc/chaos/cluster.kubeconfig   # made by scripts/cluster-agent.mjs
+      contexts: [chaos-agent]
+      services: # what testers can pick; the namespace must still be opted in
+        - { name: users, namespace: mesh, selector: { app: users } }
+        - { name: catalog, namespace: mesh, selector: { app: catalog } }
+        - { name: pricing, namespace: mesh, selector: { app: pricing } }
+        - { name: inventory, namespace: mesh, selector: { app: inventory } }
+        - { name: orders, namespace: mesh, selector: { app: orders } }
+        - { name: payments, namespace: mesh, selector: { app: payments } }
+        - { name: shipping, namespace: mesh, selector: { app: shipping } }
+        - { name: notifications, namespace: mesh, selector: { app: notifications } }
+        - { name: reviews, namespace: mesh, selector: { app: reviews } }
+        # The small demo (examples/kubernetes/demo.yaml).
+        - { name: payment-service, namespace: payments, selector: { app: payment-service } }
+        - { name: loadgen, namespace: payments, selector: { app: loadgen } }
+
+    # Used by the server only.
+    agentTokenEnv: CHAOS_CLUSTER_AGENT_TOKEN
+    allowedFaults:
+      - kubernetes.pod-kill
+      - chaosmesh.network-loss
+      - chaosmesh.network-delay
+      - chaosmesh.network-partition
+      - chaosmesh.dns-error
+      - chaosmesh.cpu-stress
+      - chaosmesh.memory-stress
+    maxConcurrentRuns: 1
+    load:
+      startLimit: 125
+      hardLimit: 1000
+      targets:
+        - { name: gateway, url: "http://chaos-control-plane:30080/work" }
+    checks:
+      services: [gateway, users, catalog, pricing, inventory, orders, payments, shipping, notifications, reviews, payment-service]
+      templates:
+        - id: error-rate
+          name: Error rate
+          description: Share of requests answered with a 5xx error, over 30 seconds
+          unit: ratio
+          query: (sum(rate(demo_http_requests_total{service="$service",code=~"5.."}[30s])) or vector(0)) / sum(rate(demo_http_requests_total{service="$service"}[30s]))
+          max: 0.01
+        - id: latency-p99
+          name: Slowest 1% of requests
+          description: 99th percentile of the response time, over 30 seconds
+          unit: seconds
+          query: histogram_quantile(0.99, sum by (le) (rate(demo_http_request_duration_seconds_bucket{service="$service"}[30s])))
+          max: 1
+          for: 10s
+        - id: request-rate
+          name: Requests per second
+          description: Traffic that arrives, over 30 seconds. Shows that a service still gets work
+          unit: perSecond
+          query: sum(rate(demo_http_requests_total{service="$service"}[30s]))
+          min: 0.5
+          for: 10s
+
+guardrails:
+  maxDuration: 10m
+  maxBlastRadiusPercent: 50
+  maxTargets: 3
+  allowedFaults: # each environment above allows only its own
+    - toxiproxy.latency
+    - toxiproxy.timeout
+    - toxiproxy.reset-peer
+    - toxiproxy.bandwidth
+    - toxiproxy.slicer
+    - docker.container-stop
+    - kubernetes.pod-kill
+    - chaosmesh.network-loss
+    - chaosmesh.network-delay
+    - chaosmesh.network-partition
+    - chaosmesh.dns-error
+    - chaosmesh.cpu-stress
+    - chaosmesh.memory-stress
+
+# Messages when a run needs somebody (docs/design.md 21.1). The addresses are
+# secrets, so only the names of the variables are here. Empty variable = no messages.
+notify:
+  msteams:
+    webhookEnv: CHAOS_MSTEAMS_WEBHOOK           # the common channel
+    # teams: { Shop: CHAOS_MSTEAMS_WEBHOOK_SHOP }  # a team with a channel of its own; pass the variable on in docker-compose.yml
+
+storage:
+  provider: sqlserver
+  dsnEnv: CHAOSCTL_SQLSERVER_DSN

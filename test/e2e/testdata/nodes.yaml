@@ -1,0 +1,112 @@
+# Three small services for a cluster with two worker nodes (nodes_test.go): one that
+# belongs to its node, one that wants a node for each copy, and one that runs anywhere.
+apiVersion: v1
+kind: Namespace
+metadata: { name: payments, labels: { chaos.company/enabled: "true" } }
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata: { name: node-agent, namespace: payments }
+spec:
+  selector: { matchLabels: { app: node-agent } }
+  template:
+    metadata: { labels: { app: node-agent } }
+    spec:
+      containers:
+        - name: svc
+          image: chaos-mesh/svc-go:latest
+          imagePullPolicy: Never
+          env: [{ name: SERVICE_NAME, value: node-agent }]
+          ports: [{ containerPort: 8080 }]
+          readinessProbe: { httpGet: { path: /healthz, port: 8080 }, periodSeconds: 2 }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: one-per-node, namespace: payments }
+spec:
+  replicas: 2
+  selector: { matchLabels: { app: one-per-node } }
+  template:
+    metadata: { labels: { app: one-per-node } }
+    spec:
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - { topologyKey: kubernetes.io/hostname, labelSelector: { matchLabels: { app: one-per-node } } }
+      tolerations: # give up a lost node after 5 seconds, not 5 minutes
+        - { key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute, tolerationSeconds: 5 }
+        - { key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute, tolerationSeconds: 5 }
+      containers:
+        - name: svc
+          image: chaos-mesh/svc-go:latest
+          imagePullPolicy: Never
+          env: [{ name: SERVICE_NAME, value: one-per-node }]
+          ports: [{ containerPort: 8080 }]
+          readinessProbe: { httpGet: { path: /healthz, port: 8080 }, periodSeconds: 2 }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: anywhere, namespace: payments }
+spec:
+  replicas: 4
+  selector: { matchLabels: { app: anywhere } }
+  template:
+    metadata: { labels: { app: anywhere } }
+    spec:
+      containers:
+        - name: svc
+          image: chaos-mesh/svc-go:latest
+          imagePullPolicy: Never
+          env: [{ name: SERVICE_NAME, value: anywhere }]
+          ports: [{ containerPort: 8080 }]
+          readinessProbe: { httpGet: { path: /healthz, port: 8080 }, periodSeconds: 2 }
+          lifecycle: { preStop: { sleep: { seconds: 10 } } } # as a real service does, so that callers notice
+---
+apiVersion: v1
+kind: Service
+metadata: { name: node-agent, namespace: payments }
+spec: { selector: { app: node-agent }, ports: [{ port: 8080 }] }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: one-per-node, namespace: payments }
+spec: { selector: { app: one-per-node }, ports: [{ port: 8080 }] }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: anywhere, namespace: payments }
+spec: { selector: { app: anywhere }, ports: [{ port: 8080 }] }
+---
+# The load generators run on the main node, which never fails.
+apiVersion: v1
+kind: Pod
+metadata: { name: load-node-agent, namespace: payments, labels: { app: load } }
+spec:
+  nodeName: chaos-e2e-nodes-control-plane
+  containers:
+    - name: loadgen
+      image: chaos-mesh/svc-go:latest
+      imagePullPolicy: Never
+      env: [{ name: MODE, value: loadgen }, { name: TARGET, value: "http://node-agent:8080/work" }, { name: RPS, value: "10" }]
+---
+apiVersion: v1
+kind: Pod
+metadata: { name: load-one-per-node, namespace: payments, labels: { app: load } }
+spec:
+  nodeName: chaos-e2e-nodes-control-plane
+  containers:
+    - name: loadgen
+      image: chaos-mesh/svc-go:latest
+      imagePullPolicy: Never
+      env: [{ name: MODE, value: loadgen }, { name: TARGET, value: "http://one-per-node:8080/work" }, { name: RPS, value: "10" }]
+---
+apiVersion: v1
+kind: Pod
+metadata: { name: load-anywhere, namespace: payments, labels: { app: load } }
+spec:
+  nodeName: chaos-e2e-nodes-control-plane
+  containers:
+    - name: loadgen
+      image: chaos-mesh/svc-go:latest
+      imagePullPolicy: Never
+      env: [{ name: MODE, value: loadgen }, { name: TARGET, value: "http://anywhere:8080/work" }, { name: RPS, value: "10" }]

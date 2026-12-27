@@ -1,0 +1,132 @@
+# The web app, the chaos server, one agent and one watchdog for the demo mesh,
+# and their database.
+#
+#   docker compose -f ../mesh/docker-compose.yml up -d --build --wait   # the targets
+#   cp .env.example .env                                                # then set both secrets
+#   docker compose up -d --build --wait
+#   docker compose exec server chaosctl user add YOURNAME --role admin
+#   open http://localhost:8088
+#
+# A project of its own: the mesh project must keep exactly its own containers.
+name: chaos-server
+
+x-chaosctl: &chaosctl
+  image: chaos-service/chaosctl:latest
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  volumes: ["./chaosctl.yaml:/etc/chaos/chaosctl.yaml:ro"]
+
+services:
+  sqlserver:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    environment:
+      ACCEPT_EULA: "Y"        # Developer edition: development and test only
+      MSSQL_PID: Developer
+      MSSQL_MEMORY_LIMIT_MB: "1536"
+      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:?copy .env.example to .env and set MSSQL_SA_PASSWORD}
+    volumes: ["db:/var/opt/mssql"]
+    networks: [control]       # not published: only the server needs it
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -Q \"SELECT 1\" -b -o /dev/null"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 20s
+
+  # chaosctl creates its tables itself, but the database must exist.
+  db-init:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    depends_on:
+      sqlserver: { condition: service_healthy }
+    environment:
+      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:?}
+    networks: [control]
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - /opt/mssql-tools18/bin/sqlcmd -C -S sqlserver -U sa -P "$$MSSQL_SA_PASSWORD" -b -Q "IF DB_ID('chaos') IS NULL CREATE DATABASE chaos"
+    restart: "no"
+
+  server:
+    <<: *chaosctl
+    build: { context: ../.. }
+    command: [serve]
+    depends_on:
+      db-init: { condition: service_completed_successfully }
+    environment:
+      CHAOSCTL_CONFIG: /etc/chaos/chaosctl.yaml
+      CHAOS_LISTEN: ":8080"
+      CHAOS_PUBLIC_URL: http://localhost:${CHAOS_PORT:-8088}
+      CHAOS_AGENT_TOKEN: ${CHAOS_AGENT_TOKEN:?set CHAOS_AGENT_TOKEN in .env}
+      CHAOS_MSTEAMS_WEBHOOK: ${CHAOS_MSTEAMS_WEBHOOK:-}   # empty = no messages
+      CHAOSCTL_SQLSERVER_DSN: sqlserver://sa:${MSSQL_SA_PASSWORD:?}@sqlserver:1433?database=chaos&encrypt=true&TrustServerCertificate=true
+    networks: [control]       # can't reach the mesh: only agents touch targets. Teams is reached from here
+    ports: ["127.0.0.1:${CHAOS_API_PORT:-8089}:8080"]   # for curl and `ng serve`; people use web
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:8080/readyz"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 15s
+
+  # Serves the app and forwards /api to the server. People open this address.
+  web:
+    image: chaos-service/web:latest
+    build: { context: ../../web }
+    restart: unless-stopped
+    read_only: true
+    tmpfs: ["/tmp:uid=101", "/etc/nginx/conf.d:uid=101"]   # nginx writes its config at the start
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      CHAOS_API_URL: http://server:8080
+    networks: [control]
+    ports: ["127.0.0.1:${CHAOS_PORT:-8088}:8080"]
+
+  agent:
+    <<: *chaosctl
+    command: [agent]
+    depends_on:
+      server: { condition: service_healthy }
+    environment:
+      CHAOSCTL_CONFIG: /etc/chaos/chaosctl.yaml
+      CHAOS_SERVER_URL: http://server:8080
+      CHAOS_AGENT_TOKEN: ${CHAOS_AGENT_TOKEN:?}
+    networks: [control, mesh]
+    # The Docker socket lets its holder become root on this machine. Only the
+    # agent and the watchdog get it, because they stop and start containers.
+    volumes:
+      - ./chaosctl.yaml:/etc/chaos/chaosctl.yaml:ro
+      - /var/run/docker.sock:/var/run/docker.sock
+    group_add: ["${DOCKER_GID:-0}"]   # Linux: the group of the socket (stat -c %g /var/run/docker.sock)
+    stop_grace_period: 5m             # it rolls back its run before it stops
+
+  # Removes faults that outlive their agent. It has no server address, token or
+  # database, and depends on nothing here: it must work when all of that is gone.
+  watchdog:
+    <<: *chaosctl
+    command: [watchdog]
+    environment:
+      CHAOSCTL_CONFIG: /etc/chaos/chaosctl.yaml
+      CHAOS_MSTEAMS_WEBHOOK: ${CHAOS_MSTEAMS_WEBHOOK:-}   # it tells people itself, without the server
+    networks: [mesh]
+    volumes:                          # the socket for the same reason as the agent
+      - ./chaosctl.yaml:/etc/chaos/chaosctl.yaml:ro
+      - /var/run/docker.sock:/var/run/docker.sock
+    group_add: ["${DOCKER_GID:-0}"]
+    healthcheck:                      # unhealthy = it can't reach Docker or Toxiproxy
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:8091/healthz"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+networks:
+  control:
+  mesh:
+    name: chaos-mesh_default
+    external: true
+
+volumes:
+  db:

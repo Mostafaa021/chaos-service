@@ -1,0 +1,21 @@
+# Answers of a critical dependency come in small pieces → orders gets too slow, without one error (expected: Failed).
+apiVersion: chaos/v1
+kind: Experiment
+metadata: { name: mesh-payments-small-pieces, team: payments }
+spec:
+  environment: mesh
+  target: { kind: toxiproxy }
+  fault:
+    type: toxiproxy.slicer
+    params: { proxy: payments, pieceBytes: 20, pauseMs: 40 }
+  duration: 45s
+  steadyState:
+    - name: gateway-error-rate
+      query: (sum(rate(demo_http_requests_total{service="gateway",code=~"5.."}[30s])) or vector(0)) / sum(rate(demo_http_requests_total{service="gateway"}[30s]))
+      max: 0.01
+    - name: orders-p99-seconds
+      query: histogram_quantile(0.99, sum(rate(demo_http_request_duration_seconds_bucket{service="orders"}[30s])) by (le))
+      max: 0.5
+  abortWhen:
+    - { ref: gateway-error-rate, max: 0.10, for: 15s }
+  recovery: { within: 60s }

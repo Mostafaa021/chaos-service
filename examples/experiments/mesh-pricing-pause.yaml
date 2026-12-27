@@ -1,0 +1,22 @@
+# Stack matrix (Go): PAUSE 1 of 2 pricing replicas. A frozen container keeps its IP and still accepts TCP,
+# so callers keep routing to it and time out → the hypothesis breaks (expected: Failed, container unpaused).
+apiVersion: chaos/v1
+kind: Experiment
+metadata: { name: mesh-pricing-pause, team: pricing }
+spec:
+  environment: mesh
+  target:
+    kind: docker
+    selector: { com.docker.compose.project: chaos-mesh, com.docker.compose.service: pricing }
+  fault:
+    type: docker.container-stop
+    params: { mode: pause }
+  blastRadius: { mode: percent, value: 50, minHealthyRemaining: 1 }
+  duration: 30s
+  steadyState:
+    - name: gateway-error-rate
+      query: (sum(rate(demo_http_requests_total{service="gateway",code=~"5.."}[30s])) or vector(0)) / sum(rate(demo_http_requests_total{service="gateway"}[30s]))
+      max: 0.05
+  abortWhen:
+    - { ref: gateway-error-rate, max: 0.40, for: 15s }
+  recovery: { within: 60s }

@@ -1,0 +1,23 @@
+# Critical dependency slower than its callers wait, just when a rush arrives (expected: Failed).
+apiVersion: chaos/v1
+kind: Experiment
+metadata: { name: mesh-traffic-spike, team: qa }
+spec:
+  environment: mesh
+  target: { kind: toxiproxy }
+  fault:
+    type: toxiproxy.latency
+    params: { proxy: payments, latencyMs: 2000 }
+  # On top of the 30 requests per second the mesh always has. Only the web app's
+  # environments allow it: examples/server/chaosctl.yaml, section load.
+  load:
+    type: k6
+    params: { target: gateway, pattern: spike, rate: 20, peak: 90, peakFor: 60s }
+  duration: 90s
+  steadyState:
+    - name: gateway-error-rate
+      query: (sum(rate(demo_http_requests_total{service="gateway",code=~"5.."}[30s])) or vector(0)) / sum(rate(demo_http_requests_total{service="gateway"}[30s]))
+      max: 0.01
+  abortWhen:
+    - { ref: gateway-error-rate, max: 0.05, for: 10s }
+  recovery: { within: 60s }

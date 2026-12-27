@@ -1,0 +1,10 @@
+# 2 CPU workers at 80% load inside one payment-service pod, for 60s.
+# Proof: stress-ng runs in the kind node during the fault and is gone after.
+apiVersion: chaos-mesh.org/v1alpha1
+kind: StressChaos
+metadata: { name: payment-cpu-stress, namespace: payments }
+spec:
+  mode: one
+  selector: { namespaces: [payments], labelSelectors: { app: payment-service } }
+  stressors: { cpu: { workers: 2, load: 80 } }
+  duration: 60s

@@ -1,0 +1,67 @@
+{{- if not .Values.agent.serverUrl }}
+{{- $name := printf "%s-server" (include "chaos.name" .) }}
+{{- $part := dict "root" . "part" "server" }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels: {{- include "chaos.labels" $part | nindent 4 }}
+spec:
+  replicas: {{ .Values.server.replicas }}
+  strategy:                 # the new one is ready before the old one goes: agents and runs notice nothing
+    rollingUpdate: { maxUnavailable: 0, maxSurge: 1 }
+  selector:
+    matchLabels: {{- include "chaos.selector" $part | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "chaos.labels" $part | nindent 8 }}
+      annotations: { checksum/config: {{ toYaml .Values.config | sha256sum }} }
+    spec:
+      {{- include "chaos.pod" . | nindent 6 }}
+      automountServiceAccountToken: false   # the server never touches the cluster
+      enableServiceLinks: false             # its variables are ours alone
+      containers:
+        - name: server
+          image: "{{ .Values.images.chaosctl }}:{{ include "chaos.tag" . }}"
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          args: [serve]
+          {{- include "chaos.container" . | nindent 10 }}
+          {{- include "chaos.lastRequests" . | nindent 10 }}
+          envFrom:
+            - secretRef: { name: {{ required "set secret, the name of the Secret that you created" .Values.secret }} }
+          env:
+            - { name: CHAOSCTL_CONFIG, value: /etc/chaos/chaosctl.yaml }
+            - { name: CHAOS_LISTEN, value: ":8080" }
+            - { name: CHAOS_PUBLIC_URL, value: {{ include "chaos.publicUrl" . | quote }} }
+          ports: [{ name: http, containerPort: 8080 }]
+          startupProbe:                     # the first start may create the tables
+            httpGet: { path: /readyz, port: http }
+            periodSeconds: 3
+            timeoutSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet: { path: /readyz, port: http }
+            periodSeconds: 5
+            timeoutSeconds: 5
+          livenessProbe:                    # not /readyz: a restart doesn't repair the database
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 10
+            timeoutSeconds: 5
+          resources: {{- toYaml .Values.server.resources | nindent 12 }}
+          volumeMounts:
+            - { name: config, mountPath: /etc/chaos, readOnly: true }
+      volumes:
+        - name: config
+          configMap:
+            name: {{ include "chaos.name" . }}-config
+            items: [{ key: chaosctl.yaml, path: chaosctl.yaml }]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels: {{- include "chaos.labels" $part | nindent 4 }}
+spec:
+  selector: {{- include "chaos.selector" $part | nindent 4 }}
+  ports: [{ name: http, port: 8080, targetPort: http }]
+{{- end }}

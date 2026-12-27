@@ -1,0 +1,71 @@
+# The whole tool in the local kind cluster, next to the 10 demo services
+# (deploy/README.md, "Try it locally"). For a real cluster: host instead of
+# publicUrl, an Ingress, your images and your addresses.
+publicUrl: http://localhost:8087      # reached through: kubectl -n chaos port-forward service/chaos-web 8087:80
+ingress: { enabled: false }
+images: { tag: latest }               # built by examples/server, loaded with "kind load"
+
+agent:
+  namespaces: [mesh, payments]
+
+config:
+  environments:
+    cluster:
+      prometheus:
+        url: http://prometheus.mesh-edge:9090
+      docker: {}
+      kubernetes:
+        kubeconfig: /etc/chaos/kubeconfig   # the pod's own account
+        contexts: [in-cluster]
+        services: # what testers can pick; the namespace must still be opted in
+          - { name: users, namespace: mesh, selector: { app: users } }
+          - { name: catalog, namespace: mesh, selector: { app: catalog } }
+          - { name: pricing, namespace: mesh, selector: { app: pricing } }
+          - { name: inventory, namespace: mesh, selector: { app: inventory } }
+          - { name: orders, namespace: mesh, selector: { app: orders } }
+          - { name: payments, namespace: mesh, selector: { app: payments } }
+          - { name: shipping, namespace: mesh, selector: { app: shipping } }
+          - { name: notifications, namespace: mesh, selector: { app: notifications } }
+          - { name: reviews, namespace: mesh, selector: { app: reviews } }
+          # The small demo (examples/kubernetes/demo.yaml).
+          - { name: payment-service, namespace: payments, selector: { app: payment-service } }
+          - { name: loadgen, namespace: payments, selector: { app: loadgen } }
+
+      agentTokenEnv: CHAOS_AGENT_TOKEN
+      allowedFaults:
+        - kubernetes.pod-kill
+        - chaosmesh.network-loss
+        - chaosmesh.network-delay
+        - chaosmesh.network-partition
+        - chaosmesh.dns-error
+        - chaosmesh.cpu-stress
+        - chaosmesh.memory-stress
+      maxConcurrentRuns: 1
+      load:
+        startLimit: 125
+        hardLimit: 1000
+        targets:
+          - { name: gateway, url: "http://gateway.mesh-edge:8080/work" }
+      checks:
+        services: [gateway, users, catalog, pricing, inventory, orders, payments, shipping, notifications, reviews, payment-service]
+        templates:
+          - id: error-rate
+            name: Error rate
+            description: Share of requests answered with a 5xx error, over 30 seconds
+            unit: ratio
+            query: (sum(rate(demo_http_requests_total{service="$service",code=~"5.."}[30s])) or vector(0)) / sum(rate(demo_http_requests_total{service="$service"}[30s]))
+            max: 0.01
+          - id: latency-p99
+            name: Slowest 1% of requests
+            description: 99th percentile of the response time, over 30 seconds
+            unit: seconds
+            query: histogram_quantile(0.99, sum by (le) (rate(demo_http_request_duration_seconds_bucket{service="$service"}[30s])))
+            max: 1
+            for: 10s
+          - id: request-rate
+            name: Requests per second
+            description: Traffic that arrives, over 30 seconds. Shows that a service still gets work
+            unit: perSecond
+            query: sum(rate(demo_http_requests_total{service="$service"}[30s]))
+            min: 0.5
+            for: 10s

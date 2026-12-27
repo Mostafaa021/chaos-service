@@ -1,0 +1,23 @@
+# Drop 95 % of what one of the two loadgen pods sends: far too much. Half of the
+# traffic is gone, and the early stop ends the run.
+apiVersion: chaos/v1
+kind: Experiment
+metadata: { name: cluster-network-loss-heavy, team: payments }
+spec:
+  environment: cluster
+  target:
+    kind: kubernetes
+    namespace: payments
+    selector: { app: loadgen }
+  fault:
+    type: chaosmesh.network-loss
+    params: { lossPercent: 95 }
+  blastRadius: { mode: count, value: 1, minHealthyRemaining: 1 }
+  duration: 2m
+  steadyState:
+    - name: request-rate
+      query: sum(rate(demo_http_requests_total{service="payment-service"}[30s]))
+      min: 15
+  abortWhen:
+    - { ref: request-rate, min: 15, for: 10s }
+  recovery: { within: 90s }

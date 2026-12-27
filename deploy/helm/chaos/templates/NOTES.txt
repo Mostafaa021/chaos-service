@@ -1,0 +1,28 @@
+{{- if .Values.agent.serverUrl -}}
+The agents of this cluster, for {{ .Values.agent.serverUrl }}
+
+They stop with a reason in their log if they are not allowed to work here:
+  kubectl --context THIS-CLUSTER -n {{ .Release.Namespace }} logs -l app.kubernetes.io/component=agent
+{{- else -}}
+The chaos service: {{ include "chaos.publicUrl" . }}
+
+Add --context YOUR-CLUSTER to each command below, so that it can't reach another cluster.
+
+The first administrator (it asks for a password):
+  kubectl -n {{ .Release.Namespace }} exec -it deploy/{{ include "chaos.name" . }}-server -- chaosctl user add YOURNAME --role admin
+{{- if not .Values.ingress.enabled }}
+
+There is no Ingress. Open it from this computer:
+  kubectl -n {{ .Release.Namespace }} port-forward service/{{ include "chaos.name" . }}-web {{ regexFind "[0-9]+$" .Values.publicUrl | default "8088" }}:80
+{{- end }}
+{{- end }}
+{{- if not .Values.agent.namespaces }}
+
+agent.namespaces is empty: the agent may not touch anything yet.
+{{- else }}
+
+Each namespace must also be opted in by its owner:
+{{- range .Values.agent.namespaces }}
+  kubectl label namespace {{ . }} chaos.company/enabled=true
+{{- end }}
+{{- end }}

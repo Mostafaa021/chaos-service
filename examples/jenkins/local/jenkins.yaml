@@ -1,0 +1,26 @@
+# Settings of the local Jenkins (plugin "configuration as code").
+# ${...} are files in /run/secrets: see docker-compose.yml.
+jenkins:
+  systemMessage: "Local Jenkins to try the chaos stage. Not for real use."
+  numExecutors: 2          # builds run in this container. A real Jenkins uses agents
+  securityRealm:
+    local:
+      allowsSignup: false
+      users:
+        - id: admin
+          password: ${jenkins-admin-password}
+  authorizationStrategy:
+    loggedInUsersCanDoAnything:
+      allowAnonymousRead: false
+credentials:
+  system:
+    domainCredentials:
+      - credentials:
+          - string:
+              scope: GLOBAL
+              id: chaos-token
+              description: Token of the pipeline account, from the page Users of the app
+              secret: ${chaos-token}
+unclassified:
+  location:
+    url: ${JENKINS_PUBLIC_URL}   # without it, a build has no address to show in the app

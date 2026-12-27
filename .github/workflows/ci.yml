@@ -1,0 +1,125 @@
+# CI for every pull request and every push to main.
+#   go:   build, gofmt, vet (incl. the e2e build tag), unit tests with a real
+#         SQL Server so the storage conformance suite runs too.
+#   web:  lint, unit tests and production build of the Angular app, and its image.
+#   docs: links, anchors, table columns, and every Mermaid diagram parses.
+# The e2e suite is not here: it needs the 17-container mesh and runs locally
+# before every PR (see CLAUDE.md).
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  go:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      # Throwaway password for the job's own SQL Server container, which lives
+      # only for this job and is reachable only from the runner. Not a secret.
+      MSSQL_SA_PASSWORD: Ci-Only-Throwaway-Pw1
+    services:
+      sqlserver:
+        image: mcr.microsoft.com/mssql/server:2022-latest
+        env:
+          ACCEPT_EULA: "Y" # Developer edition: development and test only
+          MSSQL_PID: Developer
+          MSSQL_SA_PASSWORD: Ci-Only-Throwaway-Pw1
+        ports: ["1433:1433"]
+        options: >-
+          --health-cmd "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P \"$MSSQL_SA_PASSWORD\" -Q \"SELECT 1\" -b -o /dev/null"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 30
+          --health-start-period 20s
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Build
+        run: go build ./...
+
+      - name: gofmt
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            echo "These files need gofmt:"; echo "$unformatted"; exit 1
+          fi
+
+      - name: Vet
+        run: |
+          go vet ./...
+          go vet -tags e2e ./test/...
+
+      - name: Create the test database
+        run: |
+          docker exec "${{ job.services.sqlserver.id }}" /opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa \
+            -P "$MSSQL_SA_PASSWORD" -b -Q "IF DB_ID('chaos') IS NULL CREATE DATABASE chaos"
+
+      - name: Unit tests (SQL Server suite included)
+        env:
+          CHAOSCTL_TEST_SQLSERVER_DSN: sqlserver://sa:${{ env.MSSQL_SA_PASSWORD }}@localhost:1433?database=chaos&encrypt=true&TrustServerCertificate=true
+        run: go test -count=1 ./...
+
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - run: npm ci --no-audit --no-fund
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build
+
+      - name: Image
+        run: |
+          docker build -t chaos-web .
+          docker run -d --name web -p 127.0.0.1:8080:8080 --read-only --tmpfs /tmp:uid=101 --tmpfs /etc/nginx/conf.d:uid=101 --cap-drop ALL chaos-web
+          curl -fsS --retry 10 --retry-all-errors http://127.0.0.1:8080/runs/x | grep -q app-root
+
+  docs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Links, anchors and tables
+        run: python scripts/check-docs.py
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: scripts/mermaid-check/package-lock.json
+
+      - name: Mermaid diagrams parse
+        run: |
+          npm --prefix scripts/mermaid-check ci --no-audit --no-fund
+          node scripts/mermaid-check/check.mjs

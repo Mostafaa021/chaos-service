@@ -1,0 +1,178 @@
+# Local polyglot demo mesh (design §32): 10 services in four stacks — Go, .NET,
+# Java, Node.js — calling each other along random paths through Toxiproxy,
+# scraped by Prometheus, with constant load. Every stack implements the same
+# contract (CONTRACT.md), so chaosctl and the experiments don't care which
+# language sits behind a service.
+#
+#   docker compose -f examples/mesh/docker-compose.yml up -d --build --wait
+#
+# Every service-to-service call goes through Toxiproxy (one proxy per service).
+# "!" = critical dependency (failure → 503), "?" = optional (failure → fallback).
+#
+#   service        stack   replicas  calls
+#   gateway        Go      1         users! catalog! orders! reviews?
+#   users          .NET    1         notifications?
+#   catalog        Node    2         pricing! inventory! reviews?
+#   pricing        Go      2         users? inventory?
+#   inventory      Java    2         shipping?
+#   orders         .NET    2         payments! inventory! shipping! notifications? reviews?
+#   payments       Java    1         users! notifications? reviews?
+#   shipping       .NET    1         notifications?
+#   notifications  Go      1         —
+#   reviews        Node    1         users?
+name: chaos-mesh
+
+x-common: &common
+  restart: "no"
+  depends_on: [toxiproxy]
+  labels:
+    chaos.company/enabled: "true"
+
+# One image per stack, built by ONE service per stack: gateway, users, catalog
+# and inventory have `<<: *common` + `build:` + `image:` + `pull_policy: build`.
+# Without `build`, Compose tries Docker Hub first for a missing image (and
+# chaos-mesh/ there is the real Chaos Mesh project) before falling back to the
+# build; `build` never pulls, and rebuilding a present image is a cache hit.
+# Every other service of a stack only names the image, with
+# `pull_policy: never`. When every service declared the same `build:` and
+# `image:`, `up --build` built each image once per service in parallel and the
+# exports collided ("image ... already exists"), failing the whole `up`
+# (design §32.8).
+x-go: &go
+  <<: *common
+  image: chaos-mesh/svc-go:latest
+  pull_policy: never
+
+x-dotnet: &dotnet
+  <<: *common
+  image: chaos-mesh/svc-dotnet:latest
+  pull_policy: never
+
+x-java: &java
+  <<: *common
+  image: chaos-mesh/svc-java:latest
+  pull_policy: never
+
+x-node: &node
+  <<: *common
+  image: chaos-mesh/svc-node:latest
+  pull_policy: never
+
+services:
+  gateway:
+    <<: *common
+    build: ./svc-go
+    image: chaos-mesh/svc-go:latest
+    pull_policy: build
+    labels: {} # NOT opted in — used to test opt-in rejection
+    ports: ["8080:8080"]
+    environment:
+      SERVICE_NAME: gateway
+      MODE: gateway
+      UPSTREAM_TIMEOUT: 2s
+      DOWNSTREAMS: users@toxiproxy:20001!,catalog@toxiproxy:20002!,orders@toxiproxy:20005!,reviews@toxiproxy:20009?
+
+  users:
+    <<: *common
+    build: ./svc-dotnet
+    image: chaos-mesh/svc-dotnet:latest
+    pull_policy: build
+    environment:
+      SERVICE_NAME: users
+      DOWNSTREAMS: notifications@toxiproxy:20008?
+
+  catalog:
+    <<: *common
+    build: ./svc-node
+    image: chaos-mesh/svc-node:latest
+    pull_policy: build
+    deploy: { replicas: 2 }
+    environment:
+      SERVICE_NAME: catalog
+      DOWNSTREAMS: pricing@toxiproxy:20003!,inventory@toxiproxy:20004!,reviews@toxiproxy:20009?
+
+  pricing:
+    <<: *go
+    deploy: { replicas: 2 }
+    environment:
+      SERVICE_NAME: pricing
+      DOWNSTREAMS: users@toxiproxy:20001?,inventory@toxiproxy:20004?
+
+  inventory:
+    <<: *common
+    build: ./svc-java
+    image: chaos-mesh/svc-java:latest
+    pull_policy: build
+    deploy: { replicas: 2 }
+    environment:
+      SERVICE_NAME: inventory
+      DOWNSTREAMS: shipping@toxiproxy:20007?
+
+  orders:
+    <<: *dotnet
+    deploy: { replicas: 2 }
+    environment:
+      SERVICE_NAME: orders
+      UPSTREAM_TIMEOUT: 1200ms
+      DOWNSTREAMS: payments@toxiproxy:20006!,inventory@toxiproxy:20004!,shipping@toxiproxy:20007!,notifications@toxiproxy:20008?,reviews@toxiproxy:20009?
+
+  payments:
+    <<: *java
+    environment:
+      SERVICE_NAME: payments
+      DOWNSTREAMS: users@toxiproxy:20001!,notifications@toxiproxy:20008?,reviews@toxiproxy:20009?
+
+  shipping:
+    <<: *dotnet
+    environment:
+      SERVICE_NAME: shipping
+      DOWNSTREAMS: notifications@toxiproxy:20008?
+
+  notifications:
+    <<: *go
+    environment:
+      SERVICE_NAME: notifications
+
+  reviews:
+    <<: *node
+    environment:
+      SERVICE_NAME: reviews
+      DOWNSTREAMS: users@toxiproxy:20001?
+
+  loadgen:
+    <<: *go
+    labels: {}
+    depends_on:
+      gateway: { condition: service_healthy }
+    environment:
+      MODE: loadgen
+      TARGET: http://gateway:8080/work
+      RPS: "30"
+
+  toxiproxy:
+    image: ghcr.io/shopify/toxiproxy:2.12.0
+    command: ["-host=0.0.0.0", "-config=/config/toxiproxy.json"]
+    # Toxiproxy logs every accepted and closed connection at info/warn. With a new
+    # connection per call (~600/s) that logging alone saturated a CPU and added
+    # 100–400ms tail latency to every hop, which cascaded into timeouts (design §32.5).
+    environment:
+      LOG_LEVEL: error
+    # Toxiproxy dials the upstream synchronously inside its accept loop, with no
+    # timeout. When a replica is killed, a dial that resolves to its dead IP gets
+    # no answer, and with the kernel default (6 SYN retries) it hangs ~2 minutes,
+    # freezing the WHOLE proxy so every caller times out, even though the other
+    # replica is healthy. 1 retry makes such a dial fail in ~3s; Toxiproxy then
+    # moves on and the next resolution only returns the live replica (§32.6).
+    sysctls:
+      net.ipv4.tcp_syn_retries: "1"
+    volumes: ["./toxiproxy.json:/config/toxiproxy.json:ro"]
+    ports: ["8474:8474"]
+
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    # The remote-write receiver lets k6 (examples/load/k6, its own compose project)
+    # push its metrics (k6_*) here, next to the services' demo_* metrics (design §32.8).
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.retention.time=2h", "--web.enable-remote-write-receiver"]
+    volumes: ["./prometheus.yml:/etc/prometheus/prometheus.yml:ro"]
+    ports: ["9090:9090"]
+

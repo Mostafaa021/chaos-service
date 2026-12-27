@@ -1,0 +1,23 @@
+# Optional dependency slow while the traffic grows (expected: Passed).
+apiVersion: chaos/v1
+kind: Experiment
+metadata: { name: mesh-traffic-ramp, team: qa }
+spec:
+  environment: mesh
+  target: { kind: toxiproxy }
+  fault:
+    type: toxiproxy.latency
+    params: { proxy: reviews, latencyMs: 1000 }
+  # On top of the 30 requests per second the mesh always has. Only the web app's
+  # environments allow it: examples/server/chaosctl.yaml, section load.
+  load:
+    type: k6
+    params: { target: gateway, pattern: ramp, rate: 20, peak: 100 }
+  duration: 45s
+  steadyState:
+    - name: gateway-error-rate
+      query: (sum(rate(demo_http_requests_total{service="gateway",code=~"5.."}[30s])) or vector(0)) / sum(rate(demo_http_requests_total{service="gateway"}[30s]))
+      max: 0.01
+  abortWhen:
+    - { ref: gateway-error-rate, max: 0.05, for: 10s }
+  recovery: { within: 60s }

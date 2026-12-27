@@ -1,0 +1,16 @@
+# gateway is not opted in (no chaos.company/enabled label) → Rejected, nothing touched.
+apiVersion: chaos/v1
+kind: Experiment
+metadata: { name: mesh-gateway-stop, team: edge }
+spec:
+  environment: mesh
+  target:
+    kind: docker
+    selector: { com.docker.compose.project: chaos-mesh, com.docker.compose.service: gateway }
+  fault: { type: docker.container-stop }
+  blastRadius: { mode: count, value: 1, minHealthyRemaining: 0 }
+  duration: 30s
+  steadyState:
+    - name: gateway-error-rate
+      query: (sum(rate(demo_http_requests_total{service="gateway",code=~"5.."}[30s])) or vector(0)) / sum(rate(demo_http_requests_total{service="gateway"}[30s]))
+      max: 0.05

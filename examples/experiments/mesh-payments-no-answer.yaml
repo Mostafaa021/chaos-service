@@ -1,0 +1,18 @@
+# Critical dependency never answers → callers wait until their own limit, then errors → abort (expected: Failed).
+apiVersion: chaos/v1
+kind: Experiment
+metadata: { name: mesh-payments-no-answer, team: payments }
+spec:
+  environment: mesh
+  target: { kind: toxiproxy }
+  fault:
+    type: toxiproxy.timeout
+    params: { proxy: payments }
+  duration: 45s
+  steadyState:
+    - name: gateway-error-rate
+      query: (sum(rate(demo_http_requests_total{service="gateway",code=~"5.."}[30s])) or vector(0)) / sum(rate(demo_http_requests_total{service="gateway"}[30s]))
+      max: 0.01
+  abortWhen:
+    - { ref: gateway-error-rate, max: 0.05, for: 10s }
+  recovery: { within: 60s }

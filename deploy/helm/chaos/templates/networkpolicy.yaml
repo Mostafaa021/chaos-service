@@ -1,0 +1,57 @@
+{{- if .Values.networkPolicy.enabled }}
+{{- $root := . }}
+{{- $web := dict "root" . "part" "web" }}
+{{- $server := dict "root" . "part" "server" }}
+{{- $agent := dict "root" . "part" "agent" }}
+{{- if not .Values.agent.serverUrl }}
+# Who may open a connection to each part. Where they connect to is not limited:
+# the addresses of the database, Prometheus and Teams are different everywhere.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "chaos.name" . }}-server
+  labels: {{- include "chaos.labels" $server | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "chaos.selector" $server | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {{- include "chaos.selector" $web | nindent 14 }}
+        - podSelector:
+            matchLabels: {{- include "chaos.selector" $agent | nindent 14 }}
+        {{- if .Values.ingress.agents.enabled }}
+        - namespaceSelector:     # agents of other clusters come through the Ingress
+            matchLabels: { kubernetes.io/metadata.name: {{ required "set networkPolicy.ingressNamespace: through it, agents of other clusters reach the server" .Values.networkPolicy.ingressNamespace }} }
+        {{- end }}
+      ports: [{ port: http }]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "chaos.name" . }}-web
+  labels: {{- include "chaos.labels" $web | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "chaos.selector" $web | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - ports: [{ port: http }]
+      {{- with .Values.networkPolicy.ingressNamespace }}
+      from:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: {{ . }} }
+      {{- end }}
+---
+{{- end }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "chaos.name" . }}-agent
+  labels: {{- include "chaos.labels" $agent | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "chaos.selector" $agent | nindent 6 }}
+  policyTypes: [Ingress]    # none allowed: an agent only calls out
+{{- end }}

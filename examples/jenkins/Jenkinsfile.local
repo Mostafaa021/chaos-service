@@ -1,0 +1,92 @@
+// Chaos stage without the chaos server (design §17.4). With a server, use Jenkinsfile. In local mode
+// the chaosctl process in this pod IS the runner, so the pod needs access to the target
+// environment (kubeconfig for staging).
+//
+// Storage: agent pods are ephemeral, so file storage in the workspace dies with the pod
+// (a killed build then leaves no record for `cleanup` to read). Use shared storage:
+// chaosctl.yaml → storage: { provider: sqlserver, dsnEnv: CHAOSCTL_SQLSERVER_DSN }
+// and a Jenkins "secret text" credential holding the DSN (below). The same database
+// also gives every agent one target lock, so two pipelines never hit the same target.
+//
+// Least-privilege RBAC for the kubeconfig's identity: examples/kubernetes/rbac.yaml.
+// Verified end to end on kind (design §32.7) with this script in this image.
+//
+// Exit codes → build result:
+//   0 Passed                         → SUCCESS
+//   1 Failed (resilience problem)    → FAILURE
+//   2 Inconclusive/Skipped/Rejected  → UNSTABLE
+//   3 Error (tool/infra problem)     → UNSTABLE
+//   4 NeedsManualIntervention        → FAILURE (fault may still be active — page someone)
+
+pipeline {
+  agent {
+    kubernetes {
+      yaml '''
+        apiVersion: v1
+        kind: Pod
+        spec:
+          containers:
+            - name: chaosctl
+              image: registry.internal/chaos/chaosctl:latest
+              command: ["sleep"]
+              args: ["infinity"]
+      '''
+    }
+  }
+
+  environment {
+    CHAOSCTL_CONFIG    = "${WORKSPACE}/chaos/chaosctl.yaml"
+    CHAOSCTL_STATE_DIR = "${WORKSPACE}/.chaosctl"
+    CHAOS_KEY          = "${JOB_NAME}:${BUILD_NUMBER}:payment-pod-kill"
+  }
+
+  stages {
+    stage('Deploy to staging') {
+      // End with "kubectl rollout status" or the like: while pods are still being
+      // replaced, the chaos test has no verdict (exit code 2).
+      steps { echo 'deploy …' }
+    }
+
+    stage('Chaos: payment pod kill') {
+      options { timeout(time: 15, unit: 'MINUTES') }
+      steps {
+        container('chaosctl') {
+          withCredentials([file(credentialsId: 'staging-kubeconfig', variable: 'KUBECONFIG'),
+                           string(credentialsId: 'chaosctl-sqlserver-dsn', variable: 'CHAOSCTL_SQLSERVER_DSN')]) {
+            script {
+              def code = sh(returnStatus: true, script: '''
+                chaosctl validate chaos/experiments/payment-pod-kill.yaml
+                chaosctl run chaos/experiments/payment-pod-kill.yaml \
+                  --local \
+                  --kube-context staging \
+                  --idempotency-key "$CHAOS_KEY" \
+                  --junit reports/chaos.xml \
+                  --report reports/chaos.json
+              ''')
+              if (code == 0)      { echo 'Chaos: Passed' }
+              else if (code == 1) { error 'Chaos: service did not tolerate the fault' }
+              else if (code == 4) { error 'Chaos: rollback FAILED — fault may still be active, on-call paged' }
+              else                { unstable "Chaos: result not conclusive (exit ${code})" }
+            }
+          }
+        }
+      }
+      post {
+        // Jenkins sends SIGTERM on abort → chaosctl rolls back itself. If the pod was
+        // killed hard, this sweep removes anything left behind (idempotent).
+        aborted {
+          container('chaosctl') {
+            withCredentials([file(credentialsId: 'staging-kubeconfig', variable: 'KUBECONFIG'),
+                             string(credentialsId: 'chaosctl-sqlserver-dsn', variable: 'CHAOSCTL_SQLSERVER_DSN')]) {
+              sh 'chaosctl cleanup --idempotency-key "$CHAOS_KEY" --force || true'
+            }
+          }
+        }
+        always {
+          junit allowEmptyResults: true, testResults: 'reports/chaos.xml'
+          archiveArtifacts allowEmptyArchive: true, artifacts: 'reports/chaos.json'
+        }
+      }
+    }
+  }
+}

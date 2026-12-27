@@ -1,0 +1,21 @@
+# Critical dependency behind a narrow line: answers are a little slower, nobody notices (expected: Passed).
+apiVersion: chaos/v1
+kind: Experiment
+metadata: { name: mesh-payments-narrow-line, team: payments }
+spec:
+  environment: mesh
+  target: { kind: toxiproxy }
+  fault:
+    type: toxiproxy.bandwidth
+    params: { proxy: payments, rateKBps: 1 }
+  duration: 45s
+  steadyState:
+    - name: gateway-error-rate
+      query: (sum(rate(demo_http_requests_total{service="gateway",code=~"5.."}[30s])) or vector(0)) / sum(rate(demo_http_requests_total{service="gateway"}[30s]))
+      max: 0.01
+    - name: gateway-p99-seconds
+      query: histogram_quantile(0.99, sum(rate(demo_http_request_duration_seconds_bucket{service="gateway"}[30s])) by (le))
+      max: 1.5
+  abortWhen:
+    - { ref: gateway-error-rate, max: 0.10, for: 15s }
+  recovery: { within: 60s }

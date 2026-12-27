@@ -1,0 +1,23 @@
+# Node.js: one of two catalog copies can't look up pricing, which it needs. Its
+# answers fail, so the run fails by design and the early stop ends it.
+apiVersion: chaos/v1
+kind: Experiment
+metadata: { name: mesh-catalog-dns, team: catalog }
+spec:
+  environment: cluster
+  target:
+    kind: kubernetes
+    namespace: mesh
+    selector: { app: catalog }
+  fault:
+    type: chaosmesh.dns-error
+    params: { otherService: pricing }
+  blastRadius: { mode: count, value: 1, minHealthyRemaining: 1 }
+  duration: 2m
+  steadyState:
+    - name: catalog-error-rate
+      query: (sum(rate(demo_http_requests_total{service="catalog",code=~"5.."}[30s])) or vector(0)) / sum(rate(demo_http_requests_total{service="catalog"}[30s]))
+      max: 0.05
+  abortWhen:
+    - { ref: catalog-error-rate, max: 0.05, for: 10s }
+  recovery: { within: 90s }

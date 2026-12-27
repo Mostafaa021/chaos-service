@@ -1,0 +1,21 @@
+# Connections to an optional dependency are cut → callers fall back at once → hypothesis holds (expected: Passed).
+apiVersion: chaos/v1
+kind: Experiment
+metadata: { name: mesh-reviews-cut, team: catalog }
+spec:
+  environment: mesh
+  target: { kind: toxiproxy }
+  fault:
+    type: toxiproxy.reset-peer
+    params: { proxy: reviews }
+  duration: 45s
+  steadyState:
+    - name: gateway-error-rate
+      query: (sum(rate(demo_http_requests_total{service="gateway",code=~"5.."}[30s])) or vector(0)) / sum(rate(demo_http_requests_total{service="gateway"}[30s]))
+      max: 0.01
+    - name: gateway-p99-seconds
+      query: histogram_quantile(0.99, sum(rate(demo_http_request_duration_seconds_bucket{service="gateway"}[30s])) by (le))
+      max: 1.0
+  abortWhen:
+    - { ref: gateway-error-rate, max: 0.10, for: 15s }
+  recovery: { within: 60s }

@@ -1,0 +1,12 @@
+# The load generator's DNS lookups of payment-service fail, for 60s.
+# Proof: payment-service's request rate drops to ~0 (loadgen is its only caller),
+# and comes back when the fault ends. Needs the chaos-dns-server (on by default).
+apiVersion: chaos-mesh.org/v1alpha1
+kind: DNSChaos
+metadata: { name: loadgen-dns-error, namespace: payments }
+spec:
+  action: error
+  mode: all
+  patterns: [payment-service, "payment-service.*"]
+  selector: { namespaces: [payments], labelSelectors: { app: loadgen } }
+  duration: 60s

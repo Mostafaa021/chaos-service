@@ -1,0 +1,35 @@
+{{- if not .Values.config.environments }}{{ fail "set config.environments: where experiments run" }}{{ end }}
+{{- with .Values.agent.serverUrl }}{{ if not (hasPrefix "https://" .) }}{{ fail "agent.serverUrl must begin with https://: the token and the results leave the cluster" }}{{ end }}{{ end }}
+{{- /* In a pod every cluster has the same name, so with several of them each environment names its own. */}}
+{{- if or .Values.agent.serverUrl (gt (len .Values.config.environments) 1) }}
+{{- range $name, $env := .Values.config.environments }}
+{{- if and $env.kubernetes (not $env.kubernetes.clusterId) }}
+{{- fail (printf "set config.environments.%s.kubernetes.clusterId, the cluster it belongs to: kubectl --context THAT-CLUSTER get namespace kube-system -o jsonpath={.metadata.uid}" $name) }}
+{{- end }}
+{{- end }}
+{{- end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "chaos.name" . }}-config
+  labels: {{- include "chaos.labels" (dict "root" . "part" "config") | nindent 4 }}
+data:
+  chaosctl.yaml: |
+    {{- toYaml .Values.config | nindent 4 }}
+  # The agent's pod has an account of its own; Kubernetes renews this token. A
+  # context with a name keeps the allow-list of clusters working (design §7).
+  kubeconfig: |
+    apiVersion: v1
+    kind: Config
+    clusters:
+      - name: in-cluster
+        cluster:
+          server: https://kubernetes.default.svc
+          certificate-authority: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+    users:
+      - name: agent
+        user: { tokenFile: /var/run/secrets/kubernetes.io/serviceaccount/token }
+    contexts:
+      - name: in-cluster
+        context: { cluster: in-cluster, user: agent }
+    current-context: in-cluster

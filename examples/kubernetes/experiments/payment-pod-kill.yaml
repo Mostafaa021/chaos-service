@@ -1,0 +1,22 @@
+# Kill 1 of 3 payment-service pods; error rate must stay under 1 %.
+apiVersion: chaos/v1
+kind: Experiment
+metadata: { name: kind-payment-pod-kill, team: payments }
+spec:
+  environment: cluster
+  target:
+    kind: kubernetes
+    namespace: payments
+    selector: { app: payment-service }
+  fault:
+    type: kubernetes.pod-kill
+    params: { gracePeriodSeconds: 0 }
+  blastRadius: { mode: count, value: 1, minHealthyRemaining: 2 }
+  duration: 30s
+  steadyState:
+    - name: error-rate
+      query: (sum(rate(demo_http_requests_total{service="payment-service",code=~"5.."}[30s])) or vector(0)) / sum(rate(demo_http_requests_total{service="payment-service"}[30s]))
+      max: 0.01
+  abortWhen:
+    - { ref: error-rate, max: 0.10, for: 10s }
+  recovery: { within: 90s }

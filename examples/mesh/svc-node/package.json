@@ -1,0 +1,12 @@
+{
+  "name": "svc-node",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Node.js implementation of the chaos demo mesh service contract",
+  "main": "server.js",
+  "scripts": { "start": "node server.js" },
+  "engines": { "node": ">=24" },
+  "dependencies": {
+    "prom-client": "15.1.3"
+  }
+}

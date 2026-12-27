@@ -1,0 +1,9 @@
+# A one-node kind cluster for trying kubernetes.pod-kill locally (design §32.7).
+#   kind create cluster --name chaos --config examples/kubernetes/kind-config.yaml
+# Prometheus inside the cluster is published on localhost:19090.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+nodes:
+  - role: control-plane
+    extraPortMappings:
+      - { containerPort: 30090, hostPort: 19090, protocol: TCP }

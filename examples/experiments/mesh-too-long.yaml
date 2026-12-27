@@ -1,0 +1,15 @@
+# Duration above guardrails.maxDuration (10m) → Rejected by admission.
+apiVersion: chaos/v1
+kind: Experiment
+metadata: { name: mesh-too-long, team: catalog }
+spec:
+  environment: mesh
+  target: { kind: toxiproxy }
+  fault:
+    type: toxiproxy.latency
+    params: { proxy: reviews, latencyMs: 100 }
+  duration: 1h
+  steadyState:
+    - name: gateway-error-rate
+      query: (sum(rate(demo_http_requests_total{service="gateway",code=~"5.."}[30s])) or vector(0)) / sum(rate(demo_http_requests_total{service="gateway"}[30s]))
+      max: 0.01

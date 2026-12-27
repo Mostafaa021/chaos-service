@@ -1,0 +1,33 @@
+# chaosctl config for the local kind cluster, for the command line.
+# The web app uses examples/server/chaosctl.cluster.yaml.
+environments:
+  cluster:
+    prometheus:
+      url: http://localhost:19090
+    kubernetes:
+      contexts: [kind-chaos, chaos-agent] # chaos-agent = the ServiceAccount kubeconfig (agent pod test)
+      services: # what testers can pick; the namespace must still be opted in
+        - { name: users, namespace: mesh, selector: { app: users } }
+        - { name: catalog, namespace: mesh, selector: { app: catalog } }
+        - { name: pricing, namespace: mesh, selector: { app: pricing } }
+        - { name: inventory, namespace: mesh, selector: { app: inventory } }
+        - { name: orders, namespace: mesh, selector: { app: orders } }
+        - { name: payments, namespace: mesh, selector: { app: payments } }
+        - { name: shipping, namespace: mesh, selector: { app: shipping } }
+        - { name: notifications, namespace: mesh, selector: { app: notifications } }
+        - { name: reviews, namespace: mesh, selector: { app: reviews } }
+        # The small demo (examples/kubernetes/demo.yaml).
+        - { name: payment-service, namespace: payments, selector: { app: payment-service } }
+        - { name: loadgen, namespace: payments, selector: { app: loadgen } }
+guardrails:
+  maxDuration: 10m
+  maxBlastRadiusPercent: 50
+  maxTargets: 3
+  allowedFaults:
+    - kubernetes.pod-kill
+    - chaosmesh.network-loss
+    - chaosmesh.network-delay
+    - chaosmesh.network-partition
+    - chaosmesh.dns-error
+    - chaosmesh.cpu-stress
+    - chaosmesh.memory-stress

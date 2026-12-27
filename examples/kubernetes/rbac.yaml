@@ -1,0 +1,40 @@
+# The least a chaosctl agent needs. For kubernetes.pod-kill: read namespaces
+# (for the opt-in label), list and evict pods in the namespaces it may touch, read
+# the disruption budgets that protect them, and read the workloads behind them (so
+# a scale-down during a run is not reported as a failure to recover; without it,
+# verification just keeps the old bar).
+# For the chaosmesh.* faults: their three kinds of objects, and no way to change
+# one (so no way to take off a finalizer). Not patch, not update.
+# Bind chaosctl-target in every opted-in namespace (a RoleBinding, as below), and
+# never for the whole cluster; nothing else is granted.
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: chaosctl, namespace: payments }
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: { name: chaosctl-read-namespaces }
+rules:
+  - { apiGroups: [""], resources: [namespaces], verbs: [get] }
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: { name: chaosctl-read-namespaces }
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: chaosctl-read-namespaces }
+subjects: [{ kind: ServiceAccount, name: chaosctl, namespace: payments }]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: { name: chaosctl-target }
+rules:
+  - { apiGroups: [""], resources: [pods], verbs: [get, list] }
+  - { apiGroups: [""], resources: [pods/eviction], verbs: [create] }
+  - { apiGroups: [policy], resources: [poddisruptionbudgets], verbs: [list] }
+  - { apiGroups: [apps], resources: [deployments, replicasets, statefulsets, daemonsets], verbs: [get] }
+  - { apiGroups: [chaos-mesh.org], resources: [networkchaos, dnschaos, stresschaos], verbs: [get, list, create, delete] }
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: { name: chaosctl-target, namespace: payments }
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: chaosctl-target }
+subjects: [{ kind: ServiceAccount, name: chaosctl, namespace: payments }]

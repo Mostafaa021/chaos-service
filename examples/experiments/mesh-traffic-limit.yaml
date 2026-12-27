@@ -1,0 +1,26 @@
+# How much extra traffic can the mesh take? Nothing is broken: the traffic grows
+# until a health check breaks (expected: Measured, the limit depends on the computer).
+apiVersion: chaos/v1
+kind: Experiment
+metadata: { name: mesh-traffic-limit, team: qa }
+spec:
+  environment: mesh
+  # 25, 50, 75, 100 and 125 requests per second, on top of the 30 the mesh always
+  # has. The first 30 seconds of each step don't count. Add `goal: 100` to make it
+  # Passed or Failed.
+  load:
+    type: k6
+    params: { target: gateway, pattern: steps, rate: 25, step: 25, peak: 125, stepFor: 60s }
+  steadyState:
+    - name: gateway-error-rate
+      query: (sum(rate(demo_http_requests_total{service="gateway",code=~"5.."}[30s])) or vector(0)) / sum(rate(demo_http_requests_total{service="gateway"}[30s]))
+      max: 0.01
+      for: 5s
+    - name: gateway-p99
+      query: histogram_quantile(0.99, sum by (le) (rate(demo_http_request_duration_seconds_bucket{service="gateway"}[30s])))
+      max: 1
+      for: 10s
+  # Counts from the first second of a step, so an overload never lasts long.
+  abortWhen:
+    - { ref: gateway-error-rate, max: 0.2, for: 5s }
+  recovery: { within: 90s }

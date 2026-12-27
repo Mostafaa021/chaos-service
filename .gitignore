@@ -1,0 +1,33 @@
+# Go
+/bin/
+/dist/
+*.exe
+*.test
+*.out
+coverage.*
+vendor/
+
+# Angular
+web/node_modules/
+web/dist/
+web/.angular/
+
+# Env / secrets
+.env
+.env.*
+!.env.example
+*.kubeconfig
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# chaosctl local state (rollback records, locks, reports)
+.chaosctl/
+.chaosctl-*/
+/reports/
+
+# Node tooling (doc checks)
+node_modules/

@@ -1,0 +1,15 @@
+# Query that returns nothing → Error before injecting (empty is never zero).
+apiVersion: chaos/v1
+kind: Experiment
+metadata: { name: mesh-no-data, team: catalog }
+spec:
+  environment: mesh
+  target: { kind: toxiproxy }
+  fault:
+    type: toxiproxy.latency
+    params: { proxy: reviews, latencyMs: 100 }
+  duration: 30s
+  steadyState:
+    - name: typo-metric
+      query: sum(rate(demo_http_requests_totall{service="gateway"}[30s]))
+      max: 100

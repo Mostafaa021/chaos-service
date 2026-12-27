@@ -1,0 +1,24 @@
+# 100 MB more in one payment-service pod, which may use 256 MiB.
+apiVersion: chaos/v1
+kind: Experiment
+metadata: { name: cluster-memory-stress, team: payments }
+spec:
+  environment: cluster
+  target:
+    kind: kubernetes
+    namespace: payments
+    selector: { app: payment-service }
+  fault:
+    type: chaosmesh.memory-stress
+    params: { sizeMB: 100 }
+  blastRadius: { mode: count, value: 1, minHealthyRemaining: 2 }
+  duration: 40s
+  steadyState:
+    - name: request-rate
+      query: sum(rate(demo_http_requests_total{service="payment-service"}[30s]))
+      min: 5
+      for: 10s
+    - name: error-rate
+      query: (sum(rate(demo_http_requests_total{service="payment-service",code=~"5.."}[30s])) or vector(0)) / sum(rate(demo_http_requests_total{service="payment-service"}[30s]))
+      max: 0.01
+  recovery: { within: 90s }

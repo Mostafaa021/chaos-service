@@ -1,0 +1,25 @@
+# chaosctl config for the local demo mesh (design §22 layers: environment + global guardrails).
+environments:
+  mesh:
+    prometheus:
+      url: http://localhost:9090
+    toxiproxy:
+      url: http://localhost:8474
+      # Proxies owners opted in. Anything not listed is never touched.
+      proxies: [users, catalog, pricing, inventory, orders, payments, shipping, notifications, reviews]
+    docker: {}            # uses DOCKER_HOST / Docker Desktop default
+    kubernetes:
+      contexts: []        # no cluster in the mesh
+
+  # Example of a real environment (not used by the mesh):
+  staging:
+    prometheus:
+      url: http://prometheus.staging.internal:9090
+    kubernetes:
+      contexts: [staging]
+
+guardrails:
+  maxDuration: 10m
+  maxBlastRadiusPercent: 50
+  maxTargets: 3
+  allowedFaults: [toxiproxy.latency, toxiproxy.timeout, toxiproxy.reset-peer, toxiproxy.bandwidth, toxiproxy.slicer, docker.container-stop, kubernetes.pod-kill]

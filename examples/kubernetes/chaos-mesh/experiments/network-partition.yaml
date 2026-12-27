@@ -1,0 +1,14 @@
+# Cut one payment-service pod off from the load generator, both directions, for 60s.
+# Proof: that pod's request rate drops to 0; the other two keep serving.
+apiVersion: chaos-mesh.org/v1alpha1
+kind: NetworkChaos
+metadata: { name: payment-network-partition, namespace: payments }
+spec:
+  action: partition
+  mode: one
+  selector: { namespaces: [payments], labelSelectors: { app: payment-service } }
+  direction: both
+  target:
+    mode: all
+    selector: { namespaces: [payments], labelSelectors: { app: loadgen } }
+  duration: 60s

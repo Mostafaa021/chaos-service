@@ -1,0 +1,11 @@
+# 300ms ±50ms on every packet one payment-service pod sends, for 60s.
+# Proof: a curl to that pod's IP takes >= 300ms during the fault, ~1ms after.
+apiVersion: chaos-mesh.org/v1alpha1
+kind: NetworkChaos
+metadata: { name: payment-network-delay, namespace: payments }
+spec:
+  action: delay
+  mode: one
+  selector: { namespaces: [payments], labelSelectors: { app: payment-service } }
+  delay: { latency: 300ms, jitter: 50ms, correlation: "0" }
+  duration: 60s

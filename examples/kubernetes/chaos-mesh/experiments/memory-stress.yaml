@@ -1,0 +1,10 @@
+# 1 worker holding 256MB inside one payment-service pod, for 60s.
+# Proof: the memory stressor runs in the kind node during the fault and is gone after.
+apiVersion: chaos-mesh.org/v1alpha1
+kind: StressChaos
+metadata: { name: payment-memory-stress, namespace: payments }
+spec:
+  mode: one
+  selector: { namespaces: [payments], labelSelectors: { app: payment-service } }
+  stressors: { memory: { workers: 1, size: 256MB } }
+  duration: 60s

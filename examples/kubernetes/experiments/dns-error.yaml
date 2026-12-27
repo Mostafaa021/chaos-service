@@ -1,0 +1,23 @@
+# One of the two loadgen pods can't look up payment-service, so half of the
+# traffic stops: the run fails by design, and the early stop ends it.
+apiVersion: chaos/v1
+kind: Experiment
+metadata: { name: cluster-dns-error, team: payments }
+spec:
+  environment: cluster
+  target:
+    kind: kubernetes
+    namespace: payments
+    selector: { app: loadgen }
+  fault:
+    type: chaosmesh.dns-error
+    params: { otherService: payment-service }
+  blastRadius: { mode: count, value: 1, minHealthyRemaining: 1 }
+  duration: 2m
+  steadyState:
+    - name: request-rate
+      query: sum(rate(demo_http_requests_total{service="payment-service"}[30s]))
+      min: 15
+  abortWhen:
+    - { ref: request-rate, min: 15, for: 10s }
+  recovery: { within: 90s }

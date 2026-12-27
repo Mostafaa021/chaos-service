@@ -1,0 +1,65 @@
+{{- $name := printf "%s-agent" (include "chaos.name" .) }}
+{{- $part := dict "root" . "part" "agent" }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  labels: {{- include "chaos.labels" $part | nindent 4 }}
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels: {{- include "chaos.labels" $part | nindent 4 }}
+spec:
+  replicas: {{ .Values.agent.replicas }}
+  selector:
+    matchLabels: {{- include "chaos.selector" $part | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "chaos.labels" $part | nindent 8 }}
+      annotations: { checksum/config: {{ toYaml .Values.config | sha256sum }} }
+    spec:
+      {{- include "chaos.pod" . | nindent 6 }}
+      serviceAccountName: {{ $name }}
+      automountServiceAccountToken: true
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 300    # it undoes its fault before it stops
+      topologySpreadConstraints:            # on two machines if there are two, so that one is left
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: {{- include "chaos.selector" $part | nindent 14 }}
+      containers:
+        - name: agent
+          image: "{{ .Values.images.chaosctl }}:{{ include "chaos.tag" . }}"
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          args: [agent]
+          {{- include "chaos.container" . | nindent 10 }}
+          env:
+            - { name: CHAOSCTL_CONFIG, value: /etc/chaos/chaosctl.yaml }
+            {{- if .Values.agent.serverUrl }}
+            - { name: CHAOS_SERVER_URL, value: {{ .Values.agent.serverUrl | quote }} }
+            {{- else }}
+            - { name: CHAOS_SERVER_URL, value: "http://{{ include "chaos.name" . }}-server:8080" }
+            {{- end }}
+            {{- if .Values.agent.caConfigMap }}
+            - { name: SSL_CERT_DIR, value: /etc/chaos-ca }   # next to the authorities that the image knows
+            {{- end }}
+            - name: CHAOS_AGENT_TOKEN       # its own token and nothing else of the Secret
+              valueFrom: { secretKeyRef: { name: {{ .Values.secret }}, key: {{ .Values.agent.tokenKey }} } }
+          resources: {{- toYaml .Values.agent.resources | nindent 12 }}
+          volumeMounts:
+            - { name: config, mountPath: /etc/chaos, readOnly: true }
+            {{- if .Values.agent.caConfigMap }}
+            - { name: ca, mountPath: /etc/chaos-ca, readOnly: true }
+            {{- end }}
+      volumes:
+        - name: config
+          configMap: { name: {{ include "chaos.name" . }}-config }
+        {{- with .Values.agent.caConfigMap }}
+        - name: ca
+          configMap: { name: {{ . }}, items: [{ key: ca.crt, path: ca.crt }] }
+        {{- end }}

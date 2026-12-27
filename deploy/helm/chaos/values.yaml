@@ -1,0 +1,106 @@
+# The chaos service in a cluster (docs/design.md 23). Set at least: host,
+# images.tag, agent.namespaces and config.environments. Step by step: deploy/README.md
+# For one more cluster, installed next to that: agent.serverUrl instead of host.
+
+# The name people open, for example chaos.example.com. It is always https.
+host: ""
+# Only without an Ingress, to try it through a port-forward: http://localhost:8088
+publicUrl: ""
+
+# A Secret that you create. The server gets every entry as a variable:
+#   CHAOSCTL_SQLSERVER_DSN  sqlserver://user:password@host:1433?database=chaos&encrypt=true
+#                           (a login that reads and writes rows is enough: deploy/README.md, step 2)
+#   CHAOS_AGENT_TOKEN       32 or more random characters
+#   CHAOS_MSTEAMS_WEBHOOK   optional: messages in Microsoft Teams
+# Restart the pods after a change: kubectl -n chaos rollout restart deployment
+secret: chaos
+
+images:
+  chaosctl: chaos-service/chaosctl
+  web: chaos-service/web
+  tag: ""                   # the version of both. A new one for every build: with the same tag, an upgrade changes nothing
+  pullPolicy: IfNotPresent
+  pullSecrets: []           # names of Secrets for a private registry
+
+ingress:
+  enabled: true
+  className: ""             # empty = the default of the cluster
+  annotations: {}
+  tlsSecret: ""             # name of the Secret with the certificate. Empty = the controller's own
+  # The way in for agents of other clusters: https://HOST/agent/. An Ingress of its
+  # own, so that its annotations can allow the addresses of those clusters only.
+  agents:
+    enabled: false
+    annotations: {}
+
+web:
+  replicas: 1
+  resources:
+    requests: { cpu: 10m, memory: 32Mi }
+    limits: { memory: 128Mi }
+
+server:
+  replicas: 1               # more than one: see docs/scaling-decisions.md, number 4
+  resources:
+    requests: { cpu: 50m, memory: 64Mi }
+    limits: { memory: 512Mi }
+
+agent:
+  # Set it to install agents and nothing else here: https://chaos.example.com, the
+  # address of the tool, which runs in another cluster. There: ingress.agents.enabled
+  serverUrl: ""
+  caConfigMap: ""           # its certificate is from an authority of your own: a ConfigMap with the entry ca.crt
+  replicas: 2               # one works, the other takes over if it is lost
+  tokenKey: CHAOS_AGENT_TOKEN   # the entry of the Secret with the token of its environment
+  # The agent may evict pods and make Chaos Mesh objects in these namespaces and
+  # nowhere else. Each one must also be opted in by its owner:
+  #   kubectl label namespace NAME chaos.company/enabled=true
+  namespaces: []
+  resources:                # k6 runs inside the agent: extra traffic needs CPU and memory
+    requests: { cpu: 100m, memory: 128Mi }
+    limits: { memory: 1Gi }
+
+networkPolicy:
+  enabled: true             # only web and agents reach the server, only the Ingress reaches web
+  # Namespace of the Ingress controller. Empty = web can be reached from everywhere;
+  # with ingress.agents.enabled it must be set, because then it also reaches the server
+  ingressNamespace: ""
+
+clusterDomain: cluster.local
+
+# The settings file of the server and the agents, chaosctl.yaml. A complete example
+# for the local cluster: examples/kubernetes/deploy/values.yaml
+config:
+  # The agents of this installation serve one of them, the one with their token. The
+  # server needs all of them, also those of other clusters.
+  environments: {}
+  #  cluster:
+  #    prometheus: { url: "http://prometheus.monitoring:9090" }
+  #    docker: {}
+  #    kubernetes:
+  #      kubeconfig: /etc/chaos/kubeconfig   # made by this chart: the pod's own account
+  #      contexts: [in-cluster]
+  #      clusterId: ""                       # needed for more than one environment, see deploy/README.md
+  #      services:                           # what testers can pick
+  #        - { name: users, namespace: shop, selector: { app: users } }
+  #    agentTokenEnv: CHAOS_AGENT_TOKEN
+  #    allowedFaults: [kubernetes.pod-kill]  # the chaosmesh.* faults need Chaos Mesh in the cluster
+  #    maxConcurrentRuns: 1
+  guardrails:
+    maxDuration: 10m
+    maxBlastRadiusPercent: 50
+    maxTargets: 3
+    allowedFaults:
+      - kubernetes.pod-kill
+      - chaosmesh.network-loss
+      - chaosmesh.network-delay
+      - chaosmesh.network-partition
+      - chaosmesh.dns-error
+      - chaosmesh.cpu-stress
+      - chaosmesh.memory-stress
+  notify:
+    msteams:
+      webhookEnv: CHAOS_MSTEAMS_WEBHOOK
+  storage:
+    provider: sqlserver
+    dsnEnv: CHAOSCTL_SQLSERVER_DSN
